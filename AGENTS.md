@@ -14,7 +14,8 @@ but the core is portable enough to develop on Linux/macOS/WSL and in Docker. It 
 - **Web App** — a React single-page app (`src/webapp`) that controls the box from a browser.
 
 Actual audio playback is delegated to player backends: **MPD (Music Player Daemon)** for the local
-library and, optionally, **go-librespot** for Spotify. Audio routing goes through **PipeWire**.
+library and, optionally, a Spotify Connect engine for Spotify: **Spotify Soloist** (Spotify's official
+client, downloaded and refreshed on the box) or **go-librespot**. Audio routing goes through **PipeWire**.
 The Jukebox does not decode audio itself.
 
 ## Architecture: core concepts
@@ -48,6 +49,10 @@ The Jukebox does not decode audio itself.
      without it go to the default backend (MPD). Switching backends stops the previous one.
    - Read `documentation/developers/player-backends.md` before touching playback. New content
      sources should be backends behind the coordinator, not sibling plugins.
+   - The Spotify backend plays through a `SpotifyEngine` (`backends/spotify/engine.py`), selected
+     by `spotify.engine`. Engine-specific code stays in the engine; see `documentation/developers/spotify.md`.
+   - Never commit, bundle or cache the Spotify Soloist binary: Spotify does not allow redistributing
+     it, every box downloads it itself (`run_update_soloist.py`). Tests use fakes, not the binary.
 
 Entry point: `src/jukebox/run_jukebox.py` → `jukebox/daemon.py` (`JukeBox` class) loads plugins,
 starts the RPC server, and handles graceful shutdown via signal handlers.
@@ -57,7 +62,8 @@ starts the RPC server, and handles graceful shutdown via signal handlers.
 ```text
 src/jukebox/                Jukebox Core (Python daemon)
   run_jukebox.py            Main entry point (run via ../../run_jukebox.sh)
-  run_*.py                  Other core apps (rpc tool, audio config, rfid/spotify registration, sniffer)
+  run_*.py                  Other core apps (rpc tool, audio config, rfid/spotify registration,
+                            Soloist updater, sniffer)
   jukebox/                  Core library: plugs, daemon, cfghandler, rpc/, publishing/, utils
   components/               Pluggable feature packages (player, rfid, volume, gpio, mqtt, timers, ...)
   misc/                     Logging, colors, helpers

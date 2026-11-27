@@ -1,21 +1,55 @@
 # Spotify
 
 The Jukebox can play Spotify tracks, albums, playlists, podcasts and audiobooks from a card swipe
-or the Web App, alongside the local music library. Playback is handled by
-[go-librespot](https://github.com/devgianlu/go-librespot), controlled through its local REST API.
-Browsing your playlists, albums, Liked Songs, podcasts and audiobooks and searching the Spotify
-catalog in the Web App use the Spotify Web API.
+or the Web App, alongside the local music library. Browsing your playlists, albums, Liked Songs,
+podcasts and audiobooks and searching the Spotify catalog in the Web App use the Spotify Web API.
 
 Spotify is an **optional** player backend. The local music library (MPD) keeps working whether or
 not Spotify is installed, and stays the default for existing cards.
 
+* [Choose a playback engine](#choose-a-playback-engine)
+* [Prerequisites](#prerequisites)
+* [Install and enable Spotify](#install-and-enable-spotify)
+* [Pair the box with your Spotify account](#pair-the-box-with-your-spotify-account)
+* [Soloist updates](#soloist-updates)
+* [Connect the Web API (library and search)](#connect-the-web-api-library-and-search)
+* [Link a card to Spotify content](#link-a-card-to-spotify-content)
+* [Troubleshooting](#troubleshooting)
+
+## Choose a playback engine
+
+Playback runs on a local Spotify Connect client, the *engine*. The Jukebox supports two:
+
+| | Spotify Soloist (default) | go-librespot |
+| --- | --- | --- |
+| What it is | [Spotify's official](https://developer.spotify.com/documentation/soloist) headless Spotify Connect client | An unofficial open source client ([go-librespot](https://github.com/devgianlu/go-librespot)) |
+| Needs | Premium account, a free Soloist API key | Premium account |
+| Raspberry Pi | ARMv7 and ARM64 (Pi 2 and newer, Pi Zero 2 W), Raspberry Pi OS **Trixie** (glibc 2.38 or newer) | Also ARMv6 (Pi Zero W, Pi 1) and older systems |
+| Updates | Builds expire after 90 days. The box downloads a fresh one from Spotify every 30 days, automatically | Pinned release, updated by re-running the setup script |
+
+Use **Spotify Soloist** unless your board or system cannot run it: it is supported by Spotify,
+while Spotify has been restricting unofficial clients. Both engines play the same cards; you can
+switch at any time by re-running the setup script.
+
 ## Prerequisites
 
-* A Spotify **Premium** account. Spotify no longer allows playback without Premium, and
-  username/password login no longer exists.
+* A Spotify **Premium** account.
+* Your Pi and the phone/computer you pair from need to be on the **same network**.
+* For Soloist: a **Soloist API key**. See [Create a Soloist API key](#create-a-soloist-api-key).
 * Optional, for library browsing and search: a **Spotify Developer app** (free). See
-  [Create a Spotify Developer app](#create-a-spotify-developer-app) below.
-* Your Pi and the phone/computer you log in from need to be on the **same network**.
+  [Create a Spotify Developer app](#create-a-spotify-developer-app).
+
+The Soloist API key and the Developer app's Client ID are two different things: the API key lets
+Soloist play, the Client ID lets the Web App browse and search your library.
+
+### Create a Soloist API key
+
+1. Sign in to the [Soloist API key page](https://developer.spotify.com/dashboard/soloist) of the
+   Spotify for Developers dashboard with your **Premium** account.
+2. Create a key. It starts with `spak_`.
+
+Treat the key like a password: do not post it in forums or bug reports, and use your own key
+for your own box.
 
 ### Create a Spotify Developer app
 
@@ -39,51 +73,122 @@ not Spotify is installed, and stays the default for existing cards.
 
 ## Install and enable Spotify
 
-Run the setup script once. It detects your Pi's architecture, downloads a pinned go-librespot
-release, writes its configuration, installs it as a systemd user service, installs the Python
-requirements and enables the Spotify backend in the Jukebox configuration (`spotify.enable`).
-It offers to connect the Spotify Web API right away; you can also do that later in the Web App.
+Run the setup script once:
 
 ```bash
 cd ~/RPi-Jukebox-RFID/installation/components
+
+# Spotify Soloist (default)
 ./setup_spotify.sh
+
+# go-librespot
+./setup_spotify.sh --engine go_librespot
 ```
 
-The script is idempotent - you can re-run it later (for example to update go-librespot). It will
-not overwrite an existing go-librespot configuration or your stored login. If the Jukebox service
-is running, the script stops it while updating the configuration and starts it again afterwards.
+With Soloist the script:
+
+1. Checks that your system can run Soloist.
+2. Asks you to accept that Soloist is downloaded from Spotify and that its use is subject to the
+   Spotify Terms and Conditions of Use. Spotify does not allow redistributing Soloist, so every box
+   downloads it itself - never share the downloaded files or include them in SD card images.
+3. Downloads Soloist into `~/.local/lib/soloist` and installs it as the systemd user service
+   `soloist.service`, together with the daily update check (see [Soloist updates](#soloist-updates)).
+4. Enables the Spotify backend in the Jukebox configuration and asks for your **Soloist API key**.
+   The input is hidden. You can also skip it and save the key in the Web App later.
+5. Offers to connect the Spotify Web API right away; you can also do that later in the Web App.
+
+The box appears in Spotify apps as **Phoniebox**. To use another name, pass it to the script, for
+example `./setup_spotify.sh --device-name "Kids Room"` (letters, digits, spaces, `.`, `_` and `-`).
+
+With go-librespot the script downloads a pinned go-librespot release, writes its configuration
+and installs it as the systemd user service `go-librespot.service`. Its device name is set in
+`~/.config/go-librespot/config.yml`.
+
+The script is idempotent - re-run it to repair the installation, update go-librespot or switch
+engines. Switching disables the other engine's services, so the box never appears twice in the
+Spotify app. If the Jukebox service is running, the script stops it while updating the
+configuration and starts it again afterwards. Run `./setup_spotify.sh --help` for all options.
 
 Audio is routed through PipeWire, so Spotify plays out of the **same speakers** and respects the
 **same volume control** as your local library. See [Audio Output](../audio.md).
 
-## Complete the one-time login
+### Save the Soloist API key
 
-go-librespot advertises the box on your network as a Spotify Connect device (default name
-`Phoniebox`). To log in:
+If you skipped the key during setup, open the Web App **Settings**. The **Spotify** card shows the
+engine, whether the box is paired with an account, and whether an API key is saved. Paste the key
+into **API key** and select **Save API key**: the Jukebox stores it and restarts Soloist.
+
+The key is stored in `shared/settings/soloist.env`, readable only by your user. Without a key
+Soloist does not start, the rest of the Jukebox is unaffected.
+
+## Pair the box with your Spotify account
+
+The box needs to be paired with your Spotify account once:
 
 1. Open the Spotify app on your phone or computer, signed in to your Premium account, on the
    same network as the Pi.
-2. Start playing any track, open the **Connect to a device** menu, and select **Phoniebox**.
-3. Audio switches to the Phoniebox. Your login is stored and reused after every reboot - you only
-   do this once.
+2. Start playing any track, open the **Connect to a device** menu, and select **Phoniebox** (or
+   the name you chose).
+3. Audio switches to the box. The pairing is stored and reused after every reboot - you only do
+   this once.
+
+With Soloist, the Web App settings show **Spotify account: paired** once this worked.
 
 You can keep using Spotify Connect this way afterwards: when playback is started on the box from
 a Spotify app, the Jukebox stops local playback and shows the Spotify track in the Web App.
 
-Verify the backend is running:
+Verify the engine is running:
 
 ```bash
-# REST API should return playback status as JSON
-curl http://localhost:3678/status
+# Spotify Soloist
+systemctl --user status soloist.service
+journalctl --user-unit soloist.service -f
 
-# Service status and logs
+# go-librespot: the REST API should return playback status as JSON
+curl http://localhost:3678/status
 systemctl --user status go-librespot.service
 journalctl --user-unit go-librespot.service -f
 ```
 
-### Connect the Web API (library and search)
+## Soloist updates
 
-Open the Web App **Settings**. The **Spotify** card shows whether go-librespot and the Web API are
+Spotify Soloist builds expire 90 days after Spotify built them, and Spotify publishes no version
+information. So the box simply downloads a fresh build from Spotify every **30 days**:
+
+* `soloist-update.timer` checks once a day (and after a reboot, if a check was missed while the
+  box was off) whether an update is due.
+* A new build replaces the old one once nothing is playing, at the latest after two hours. The
+  previous build is kept as `~/.local/lib/soloist/soloist.prev`; if the new one does not start,
+  the previous build is restored.
+* If Soloist stops because its build expired, for example after the box was switched off for
+  months, a fresh build is downloaded at once. This needs an internet connection; local music
+  keeps working meanwhile.
+* A failed update is retried every day. The Web App shows the error.
+
+The **Updates** section of the Spotify card in the Web App settings shows the installed version,
+when it was downloaded and when the next update is due. **Update now** downloads a fresh build
+immediately. On the command line:
+
+```bash
+# Update status
+cat ~/.local/lib/soloist/status.json
+
+# Update now
+systemctl --user start soloist-update-now.service
+
+# Update logs
+journalctl --user-unit soloist-update.service --user-unit soloist-update-now.service
+```
+
+> [!NOTE]
+> Spotify does not publish checksums or signatures for Soloist downloads
+> ([soloist#31](https://github.com/spotify/soloist/issues/31)). The box only downloads from
+> Spotify's servers over HTTPS and checks that the download is a Soloist executable for your
+> CPU; the SHA-256 of the installed build is recorded in `status.json`.
+
+## Connect the Web API (library and search)
+
+Open the Web App **Settings**. The **Spotify** card shows whether the engine and the Web API are
 connected.
 
 1. Enter the **Client ID** of your Developer app and save it.
@@ -92,7 +197,8 @@ connected.
    to load on your phone or computer. Copy its full address, paste it into the Web App and select
    **Complete connection**.
 
-The access token is stored and refreshed automatically.
+The access token is stored and refreshed automatically. Connect the same account the box is
+paired with, so the library shows what the box plays.
 
 ## Link a card to Spotify content
 
@@ -114,10 +220,12 @@ Spotify content is assigned to cards like local music:
 
 A podcast, audiobook or single episode continues where it stopped the next time it is played,
 for example with the next swipe of its card. The Jukebox keeps the position itself in
-`shared/settings/spotify_resume.json`, so it works without a connection to Spotify's servers and
-independently of where you listen in the Spotify app. Once the last episode or chapter has been
-heard to the end, the next play starts from the beginning. A podcast starts with its newest
-episode.
+`shared/settings/spotify_resume.json`, so it continues where the box stopped, even if you listened
+elsewhere in the Spotify app meanwhile. Once the last episode or chapter has been heard to the
+end, the next play starts from the beginning. A podcast starts with its newest episode.
+
+Audiobooks need access to them in your Spotify plan (in some countries an Audiobooks add-on or
+listening hours). Without it, an audiobook card does not play.
 
 Cards store the Spotify URI together with the provider `spotify`, for example in
 `shared/settings/cards.yaml`:
@@ -133,7 +241,7 @@ Cards store the Spotify URI together with the provider `spotify`, for example in
 
 Share links such as `https://open.spotify.com/album/...` are accepted as well, including
 `https://open.spotify.com/audiobook/...` links. Spotify plays audiobooks as shows, so their cards
-store `spotify:show:...` URIs.
+store `spotify:show:...` URIs. Cards work with both engines.
 
 Cards registered with the `play_spotify` alias of earlier versions of this integration are
 converted to `play_single` cards when you run `setup_spotify.sh`.
@@ -149,9 +257,24 @@ activity.
 ## Troubleshooting
 
 * **"Premium required" / playback does not start.** Spotify playback requires Premium. Confirm the
-  account selected during login is the Premium account.
+  account the box is paired with is the Premium account.
 * **Only one thing plays at a time.** The box has a single audio output. Starting Spotify stops
   local playback and vice versa - this is expected.
+* **"Soloist is not running" in the settings.** Check that an API key is saved. Then check the log:
+  `journalctl --user-unit soloist.service -e`. A key that was mistyped or revoked shows up there;
+  save the right key in the Web App.
+* **The setup script says Soloist cannot run here.** Soloist needs an ARMv7 or ARM64 board and
+  Raspberry Pi OS Trixie (glibc 2.38 or newer). Use `./setup_spotify.sh --engine go_librespot`, or
+  upgrade the system.
+* **An update failed.** The Web App settings show the error. Check the network, then select
+  **Update now** or wait for the next daily check. Details:
+  `journalctl --user-unit soloist-update.service --user-unit soloist-update-now.service`.
+* **The device does not appear in the Spotify app.** Make sure the Pi and your phone/computer are
+  on the same network. Guest networks and Wi-Fi "client isolation" hide devices from each other;
+  so can a VPN on your phone. Then check the engine's log (see
+  [Pair the box](#pair-the-box-with-your-spotify-account)).
+* **The box appears twice in the Spotify app.** Only one engine should run. Re-run
+  `./setup_spotify.sh` with the engine you want; it disables the other one.
 * **The Spotify library is empty / search returns nothing.** Check the Web API status in the
   settings. Confirm the Client ID, that the redirect URI in the Developer app is exactly
   `http://127.0.0.1:8080/callback` (IP, not `localhost`), and that the account is on the app's
@@ -162,10 +285,16 @@ activity.
 * **The Web API needs to be connected again after an update.** The Jukebox requests read access to
   your playlists, saved albums and Liked Songs. A token from an earlier version without these permissions is not
   used, so connect again in the settings.
-* **Spotify stops when you log out of SSH.** The service runs as a user service. Enable lingering so
+* **Spotify stops when you log out of SSH.** The engine runs as a user service. Enable lingering so
   it keeps running: `sudo loginctl enable-linger $USER`.
-* **Device does not appear in the Spotify app.** Make sure the Pi and your phone/computer are on the
-  same network, then check `journalctl --user-unit go-librespot.service -f`.
+* **Pair with another account.** Select the box in the Spotify app of the other account. To
+  remove the stored pairing of Soloist entirely, stop it (`systemctl --user stop soloist.service`),
+  delete `~/.local/share/soloist` and start it again.
+
+> [!NOTE]
+> Soloist only accepts the API key as a command line argument, so other programs on the box
+> that can list processes can see it while Soloist runs. On a box with a single user this is no
+> concern; do not give untrusted people a login on the box.
 
 ## See also
 

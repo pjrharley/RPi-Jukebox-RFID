@@ -5,7 +5,9 @@ content to one of several playback backends. The first registered backend is
 the default for legacy calls that do not include a provider.
 
 The [Spotify backend](./spotify.md) is a complete example of an optional
-streaming backend.
+streaming backend. It also shows how one backend can play through
+interchangeable engines (Spotify Soloist or go-librespot) without changing
+its contract.
 
 ## Register A Backend
 

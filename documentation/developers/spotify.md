@@ -11,7 +11,9 @@ For end-user setup see the [builder guide](../builders/components/spotify.md).
 RFID swipe / Web App ──► player.ctrl.play_album(..., content_uri='spotify:album:…', provider='spotify')
                                │
                                ▼  PlayerCoordinator: stops the active backend, selects 'spotify'
-                         SpotifyBackend ──► go-librespot REST API (playback)
+                         SpotifyBackend ──► SpotifyEngine (playback)
+                               │        │     ├─ SoloistEngine ──► Spotify Soloist WebSocket API
+                               │        │     └─ GoLibrespotEngine ──► go-librespot REST API
                                │        └─► Spotify Web API via spotipy (library, cover art)
                                ▼
               publishes 'playerstatus' (provider='spotify') while active
@@ -20,7 +22,12 @@ RFID swipe / Web App ──► player.ctrl.play_album(..., content_uri='spotify:
 The code lives in `src/jukebox/components/player/`:
 
 * `backends/spotify/__init__.py`: `SpotifyBackend` and the status mapping
-* `backends/spotify/go_librespot_client.py`: REST client for go-librespot
+* `backends/spotify/engine.py`: the engine interface, `EngineState` and `SpotifyEngineError`
+* `backends/spotify/soloist_client.py`, `soloist_engine.py`: the Spotify Soloist engine
+* `backends/spotify/soloist_service.py`: Soloist API key file, service control, update status
+* `backends/spotify/soloist_updater.py`: downloads and refreshes the Soloist binary
+  (`src/jukebox/run_update_soloist.py` is its command line)
+* `backends/spotify/go_librespot_client.py`, `go_librespot_engine.py`: the go-librespot engine
 * `backends/spotify/web_api.py`: Spotify Web API wrapper (spotipy, Authorization Code + PKCE)
 * `backends/spotify/uri_utils.py`: normalizes share links to `spotify:<type>:<id>` URIs and
   accepts the Liked Songs collection URI `spotify:user:<user id>:collection`. Audiobook and chapter
@@ -37,13 +44,35 @@ default backend, so legacy cards and calls without `provider` are unaffected. Re
 skipped unless `spotify.enable` is true, and errors are logged instead of raised, so a broken
 Spotify setup cannot keep MPD from loading.
 
+## Playback Engines
+
+`SpotifyBackend` owns everything that is the same however Spotify is played: resume, Spotify
+Connect detection, status mapping, library and Web API. Playback goes through a
+`SpotifyEngine` (`engine.py`), selected by `spotify.engine` (`soloist` or `go_librespot`, default
+`go_librespot` for existing installations; the setup script selects `soloist`):
+
+| Engine method | Meaning |
+| --- | --- |
+| `status()` | `EngineState` (`state` `play`/`pause`/`stop`, shuffle, repeat, `context_uri`, `TrackInfo` with positions in ms), or `None` without a Spotify session |
+| `load(uri, position_ms=None, skip_to_uri=None)` | Start a URI, optionally at a track within the context and a position (resume) |
+| `resume`, `pause`, `toggle`, `stop`, `next`, `prev`, `seek(ms)` | Transport |
+| `get_volume`, `set_volume` | Engine volume in percent |
+| `set_shuffle(enabled)`, `set_repeat(context, track)` | Playback modes |
+| `session()` | `{'paired', 'device_name'}` without raising; `paired` is `None` if the engine cannot tell |
+| `start`, `close`, `player_type` | Lifecycle and the name reported as player type |
+
+Engines raise `SpotifyEngineError` (or a subclass) for failures. The backend polls `status()`
+every `spotify.status_poll_interval` seconds; engines that are event driven answer from a cache.
+A new engine needs an `ENGINES` entry in `spotify_plugin.py` and, to be installable, a branch in
+`installation/components/setup_spotify.sh`.
+
 ## Backend Contract
 
 | Contract | Spotify implementation |
 | --- | --- |
 | `play_single(song_url)` | Plays the Spotify URI (normally a track); episodes resume |
 | `play_album(albumartist, album, content_uri)` | Plays the album, playlist, Liked Songs, podcast or audiobook `content_uri`; shows resume; raises without it |
-| Transport, `seek(seconds)` | go-librespot; seek is converted to milliseconds in the backend |
+| Transport, `seek(seconds)` | The engine; seek is converted to milliseconds in the backend |
 | `shuffle`, `repeat` | Same options and toggle cycle as MPD, mapped to shuffle/repeat context/track |
 | `playerstatus()` | MPD-shaped dict: `state`, `songid`, `file`, `title`, `artist`, `album`, `elapsed`/`duration` in seconds, `random`/`repeat`/`single`, `cover_url`, `provider` |
 | `set_active(active)` | Status is polled continuously but published only while active |
@@ -58,8 +87,9 @@ implemented; the coordinator raises `NotImplementedError` for them while Spotify
 Folder playback always routes to the default backend.
 
 `stop()` never raises, because the coordinator stops the active backend before switching to
-another one, which must work even if go-librespot is down. It leaves a paused player paused:
-go-librespot 0.7.4 crashes when `/player/stop` is called while paused.
+another one, which must work even if the engine is down. The go-librespot engine leaves a paused
+player paused: go-librespot 0.7.4 crashes when `/player/stop` is called while paused. Soloist has
+no stop command, so its engine pauses, and only the box's own playback.
 
 ## Resume
 
@@ -72,22 +102,27 @@ kept on the box, keyed by the played content URI, in the file configured as `spo
   never stored for the new one.
 * The file is written atomically: at most every 30 seconds while playing, and at once on pause,
   stop, content or backend switches and shutdown. The 200 most recently played entries are kept.
-* Playing saved content loads it paused at the saved episode (`skip_to_uri`), seeks, then resumes,
-  so the start of the episode is not heard. go-librespot's `/player/play` ignores a start position.
+* Playing saved content calls `engine.load(uri, position_ms, skip_to_uri)` with the saved episode
+  and position. go-librespot loads it paused at the episode, seeks, then resumes, so the start of
+  the episode is not heard (its `/player/play` ignores a start position). Soloist cannot load
+  paused or start within a context, see [Spotify Soloist](#spotify-soloist).
 * When playback stops within 10 seconds of the end of an episode, the entry is removed, so content
   heard to the end starts over. `replay` also starts over.
 * Spotify Connect playback from another device stops the tracking.
 
 Spotify's own resume points (`resume_point`) would need the `user-read-playback-position` scope and
-go-librespot to report progress, so they are not used.
+go-librespot to report progress, so they are not used to choose the position. Soloist does start
+episodes at Spotify's resume point; the saved position wins when they differ by more than 3 s.
 
 ## Spotify Connect
 
-go-librespot is also a Spotify Connect device, so playback can be started from any Spotify app.
+Both engines are Spotify Connect devices, so playback can be started from any Spotify app.
 The status poll detects playback that starts while the backend is inactive. The coordinator
 activates a backend before it loads content, so such playback can only come from a Spotify app.
-(go-librespot 0.7.4 does not report the controlling device in `play_origin_device_id`.) The poll
-then selects the backend through the coordinator, which stops MPD. Only the transition into playing triggers this, so a poll that
+(go-librespot 0.7.4 does not report the controlling device in `play_origin_device_id`. Soloist
+reports the account's playback on *other* devices too, with `is_active: false`; its engine
+reports that as stopped.) The poll then selects the backend through the coordinator, which stops
+MPD. Only the transition into playing triggers this, so a poll that
 completes after the coordinator switched away from a playing Spotify backend does not switch back.
 
 ## Spotify Account Plugin
@@ -156,6 +191,86 @@ metadata lookups per URI for the lifetime of the process.
   coordinator change.
 * `play_card` routes to the default backend only, so second-swipe actions are not available for
   Spotify cards. Supporting them needs a provider-aware `play_card` in the coordinator.
+
+## Spotify Soloist
+
+[Spotify Soloist](https://developer.spotify.com/documentation/soloist) runs as the systemd user
+service `soloist.service` with `--ws 127.0.0.1:9090`. `SoloistClient` keeps one connection to its
+[WebSocket API](https://developer.spotify.com/documentation/soloist/reference/websocket-api) open
+on a thread of its own (tornado), reconnects when Soloist restarts and caches the state from its
+events (`auth_state`, `playback_state` and the granular `*_changed`/`position_sync` events). The
+position is interpolated as `position_ms + (now - timestamp_ms) * speed`. Replies
+(`command_result`, `error`) carry no request id, so commands are sent one at a time.
+
+| Engine call | Soloist command |
+| --- | --- |
+| `load(uri)` | `play` with `uri` (activates Soloist) |
+| `resume`, `pause` | `play` without `uri`, `pause` |
+| `toggle` | `pause` or `play`, from the cached state |
+| `stop` | `pause`, only if Soloist is active and playing |
+| `next`, `prev` | `skip_next`, `skip_prev` |
+| `seek(ms)` | `seek` with `position_ms`, retried while `seek_to_restricted` |
+| `set_volume` | `set_volume` (0-100) |
+| `set_shuffle` | `set_shuffle` |
+| `set_repeat` | `set_repeat_track`/`set_repeat_context` in the order the API requires |
+
+Behaviour verified against Soloist 1.4.0.23 that the engine relies on:
+
+* `play` accepts track, album, playlist, episode, show and artist URIs, `spotify:audiobook:`
+  URIs are rejected (audiobooks play as `spotify:show:` URIs). An episode URI is a context of
+  its own: `skip_next` pauses at its end.
+* Right after `play`, a stale `playing` event arrives before `track_changed`, `buffering` and
+  `playing`. `seek` is refused (`seek_to_restricted`) until the new item is loaded, about a
+  second later. Resuming therefore waits for `track_changed` and `seek` in
+  `available_actions`, and seeks only if Spotify's own resume point is more than 3 s off. If
+  Spotify continues a show at another episode than the saved one, that episode is played on its
+  own.
+* Soloist's volume is its own stream volume and resets to 100 when it becomes active; the
+  service starts it at 100 and the Jukebox volume control sets the loudness.
+* Cover URLs of contexts were seen corrupted, so only well-formed item cover URLs are used.
+
+The protocol has no version, so unknown events are logged once and otherwise ignored.
+
+### Service, API key and updates
+
+| File | Content |
+| --- | --- |
+| `shared/settings/soloist.env` | `SOLOIST_API_KEY=...`, mode 600, written by `set_soloist_api_key` or `run_register_spotify.py` |
+| `~/.local/lib/soloist/soloist`, `soloist.prev` | The installed and the previous build |
+| `~/.local/lib/soloist/status.json` | Updater status shown in the Web App (format in `soloist_service.py`) |
+| `~/.local/share/soloist`, `~/.cache/soloist` | Soloist's own data (device identity, stored session) and cache |
+| `~/.config/systemd/user/soloist*.{service,timer}` | Units written by `setup_spotify.sh` |
+
+`soloist.service` loads the key file and is skipped (`ExecCondition`) while no key is saved.
+Exit code 10 means the build expired: it is not restarted, `ExecStopPost` starts
+`soloist-update-now.service` instead.
+
+Builds expire 90 days after their build date and Spotify publishes no version information, so
+`soloist_updater` re-downloads every 30 days (`soloist-update.timer` checks daily). An update:
+
+1. downloads the archive for the platform over HTTPS from `soloist-builds.spotifycdn.com` (the
+   ARM build follows the userland bitness, so a 64-bit kernel with a 32-bit userland gets arm32),
+2. extracts only the `soloist` executable, checks its ELF machine type and that `--version` runs,
+3. keeps an identical build as is, otherwise moves the old one to `soloist.prev` and installs the
+   new one,
+4. restarts Soloist once nothing plays (forced and expired updates at once), and
+5. restores `soloist.prev` if the new build does not bring up its WebSocket API within a minute.
+
+The build time is parsed from `--version` where possible (`build <unix time>`); it is only used
+to show the expiry and to update earlier when fewer than 14 days are left. A lock file prevents
+concurrent updates; a failed update keeps the previous dates, so the timer retries the next day.
+
+### Developing without a Raspberry Pi
+
+The Docker development environment does not include a Spotify engine. To work on the Soloist
+engine, run Soloist by hand on any supported Linux system and point `spotify.soloist` at it:
+
+```bash
+./soloist --device-name "Dev" --api-key "$SOLOIST_API_KEY" --ws 127.0.0.1:9090
+```
+
+The tests need no Soloist: `test/player/test_spotify_soloist_client.py` runs a fake Soloist
+WebSocket server, and the engine tests replay payloads recorded from Soloist 1.4.
 
 ## go-librespot REST API
 

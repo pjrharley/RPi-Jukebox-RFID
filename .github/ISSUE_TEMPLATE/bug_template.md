@@ -28,7 +28,9 @@ i.e. `I would have expected that this command would magically fix itself when it
 ### Further information that might help
 
 <!--
-Please post here the output of 'tail -n 500 /var/log/syslog' or 'journalctl -u mopidy' ( Spotify edition only)
+Please post here the output of 'journalctl --user-unit jukebox-daemon -n 500'.
+For Spotify problems, also 'journalctl --user-unit soloist.service --user-unit soloist-update.service -n 200'
+(or '--user-unit go-librespot.service'). Remove API keys, tokens and account names before posting.
 
 i.e. `find logfiles at https://paste.ubuntu.com/p/cRS7qM8ZmP/`
 -->
