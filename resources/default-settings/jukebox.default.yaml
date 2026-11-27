@@ -112,8 +112,10 @@ spotify:
     port: 9090
     # Soloist API key (SOLOIST_API_KEY=...), written by the Web App settings or the setup script
     api_key_file: ../../shared/settings/soloist.env
+    # Where the Soloist binary is downloaded to (Spotify does not allow redistributing it)
+    install_dir: ~/.local/lib/soloist
     # Written by the Soloist updater: last download, next update, version, errors
-    update_status_file: ../../shared/soloist/status.json
+    update_status_file: ~/.local/lib/soloist/status.json
     # systemd user units running Soloist and downloading a fresh build on request
     service: soloist.service
     update_now_service: soloist-update-now.service

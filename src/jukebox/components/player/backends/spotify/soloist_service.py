@@ -9,7 +9,7 @@ passes it to Soloist, which only accepts the key as a command line argument.
 The key is a secret: it is written here, but never read back, returned or logged. Callers
 only learn whether a key is configured.
 
-The updater (``soloist-update.service``) records its results in a JSON status file, read by
+The updater (:mod:`soloist_updater`) records its results in a JSON status file, read by
 :func:`read_update_status`::
 
     {
@@ -18,6 +18,7 @@ The updater (``soloist-update.service``) records its results in a JSON status fi
         "version": "soloist 1.4.0.23 build ...",         # output of soloist --version
         "build_time": "2026-11-27T18:01:43+00:00",       # parsed from version, if it parsed
         "expires": "2027-02-25T18:01:43+00:00",          # build_time + 90 days, if known
+        "sha256": "...",                                 # of the installed executable
         "last_check": "2026-11-28T03:12:00+00:00",
         "error": null                                     # message of the last failure
     }

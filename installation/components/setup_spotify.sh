@@ -2,30 +2,40 @@
 
 # Setup script for the optional Spotify playback backend.
 #
-# This installs and configures `go-librespot` (https://github.com/devgianlu/go-librespot)
-# as a Spotify Connect / playback engine that the Jukebox controls through its local
-# REST API. It is a *standalone* component script, run directly by the user after the
-# main installation - much like `setup_hifiberry.sh`:
+# The Spotify backend plays through a local Spotify Connect *engine* the Jukebox controls:
+#
+#   soloist       Spotify Soloist (default), Spotify's official headless Connect client.
+#                 Downloaded from Spotify on the box (Spotify does not allow redistributing
+#                 it) and refreshed every 30 days, because its builds expire after 90 days.
+#   go_librespot  go-librespot (https://github.com/devgianlu/go-librespot), an unofficial
+#                 open source client. For boards Soloist does not support (ARMv6: Pi Zero W,
+#                 Pi 1) and older systems (glibc < 2.38, e.g. Bookworm).
+#
+# It is a *standalone* component script, run directly by the user after the main
+# installation - much like `setup_hifiberry.sh`:
 #
 #   cd ~/RPi-Jukebox-RFID/installation/components
-#   ./setup_spotify.sh
+#   ./setup_spotify.sh                        # Spotify Soloist
+#   ./setup_spotify.sh --engine go_librespot  # go-librespot
 #
-# What it does (idempotent - safe to re-run):
-#   1. Detects the Pi architecture and downloads a pinned go-librespot release binary.
-#   2. Installs the binary to ~/.local/bin/go-librespot.
-#   3. Writes a go-librespot config.yml (ALSA default device -> PipeWire, REST API on
-#      port 3678, credential persistence) into ~/.config/go-librespot/.
-#   4. Installs and enables a systemd *user* service `go-librespot.service`
-#      (consistent with how the Jukebox runs MPD and the core daemon as user services,
-#      so go-librespot shares the user's PipeWire session and the same sink the
-#      jukebox uses).
-#   5. Installs the backend's Python requirements (spotipy) into the Jukebox venv.
-#   6. Enables the Spotify player backend in the Jukebox configuration and optionally
-#      connects the Spotify Web API (src/jukebox/run_register_spotify.py).
-#   7. Guides the user through the one-time Spotify device authentication.
+# What it does (idempotent - safe to re-run, also to switch engines):
+#   Soloist:
+#     1. Checks the system (CPU, glibc, PipeWire) and asks you to accept Spotify's terms.
+#     2. Downloads Soloist into ~/.local/lib/soloist (src/jukebox/run_update_soloist.py).
+#     3. Installs the systemd *user* units soloist.service, soloist-update.timer,
+#        soloist-update.service and soloist-update-now.service.
+#   go-librespot:
+#     1. Downloads a pinned go-librespot release binary to ~/.local/bin/go-librespot.
+#     2. Writes its config.yml and installs the systemd *user* service go-librespot.service.
+#   Both:
+#     - Disables the other engine's services, so only one Spotify Connect device appears.
+#     - Installs the backend's Python requirements (spotipy) into the Jukebox venv.
+#     - Enables the Spotify backend with the engine in the Jukebox configuration, asks for
+#       the Soloist API key and optionally connects the Spotify Web API
+#       (src/jukebox/run_register_spotify.py).
+#     - Explains the one-time pairing from the Spotify app.
 #
-# NOTE: A Spotify *Premium* account is required. go-librespot only supports
-# OAuth / Zeroconf login - username/password auth no longer exists.
+# NOTE: A Spotify *Premium* account is required.
 #
 # For the full user guide see documentation/builders/components/spotify.md
 
@@ -62,6 +72,21 @@ CONFIG_PATH="${CONFIG_DIR}/config.yml"
 SYSTEMD_USER_DIR="${HOME}/.config/systemd/user"
 SERVICE_NAME="go-librespot.service"
 SERVICE_PATH="${SYSTEMD_USER_DIR}/${SERVICE_NAME}"
+
+# -----------------------------------------------------------------------------
+# Spotify Soloist (keep in sync with the spotify.soloist block in jukebox.yaml)
+# -----------------------------------------------------------------------------
+ENGINE="soloist"
+DEVICE_NAME="Phoniebox"
+ACCEPT_SPOTIFY_TERMS=false
+SOLOIST_WS_PORT="9090"
+SOLOIST_INSTALL_DIR="${HOME}/.local/lib/soloist"
+SOLOIST_API_KEY_FILE="${PROJECT_ROOT}/shared/settings/soloist.env"
+SOLOIST_SERVICE="soloist.service"
+SOLOIST_UNITS="soloist.service soloist-update.service soloist-update-now.service soloist-update.timer"
+SOLOIST_MIN_GLIBC="2.38"
+VENV_PYTHON="${PROJECT_ROOT}/.venv/bin/python"
+REGISTER_ARGS=()
 
 script_name=$(basename "$0")
 
@@ -107,7 +132,7 @@ get_asset_name() {
 # Download and install the pinned go-librespot binary (idempotent: skips if the
 # requested version is already installed).
 # -----------------------------------------------------------------------------
-install_binary() {
+install_go_librespot_binary() {
     local asset download_url tmp_dir
 
     if [ -x "${INSTALL_BIN_PATH}" ]; then
@@ -163,7 +188,7 @@ install_binary() {
 # manually tweaked config and (more importantly) their stored credentials are
 # never clobbered on re-run.
 # -----------------------------------------------------------------------------
-write_config() {
+write_go_librespot_config() {
     mkdir -p "${CONFIG_DIR}"
 
     if [ -f "${CONFIG_PATH}" ]; then
@@ -214,7 +239,7 @@ EOF
 # inside the user's PipeWire session.
 # Idempotent: overwriting the unit file and re-enabling is harmless.
 # -----------------------------------------------------------------------------
-install_service() {
+install_go_librespot_service() {
     log_info "Installing systemd user service ${SERVICE_NAME} ..."
     mkdir -p "${SYSTEMD_USER_DIR}"
 
@@ -245,13 +270,243 @@ EOF
     # (Re)start so the API is up for the auth step below.
     systemctl --user restart "${SERVICE_NAME}"
 
-    # Make sure the user services keep running when the user is not logged in
-    # (otherwise systemd kills them at logout, which would stop Spotify on a
-    # headless box). MPD relies on the same mechanism.
-    sudo loginctl enable-linger "$(whoami)" 2>/dev/null || \
-        log_info "Could not enable linger automatically - run 'sudo loginctl enable-linger \$USER' if Spotify stops when you log out."
+    enable_linger
 
     log_info "Service ${SERVICE_NAME} enabled and started."
+}
+
+# -----------------------------------------------------------------------------
+# Spotify Soloist
+# -----------------------------------------------------------------------------
+version_at_least() {
+    [ "$(printf '%s\n%s\n' "$2" "$1" | sort -V | head -n1)" = "$2" ]
+}
+
+check_soloist_system() {
+    local platform glibc
+    platform=$("${VENV_PYTHON}" "${PROJECT_ROOT}/src/jukebox/run_update_soloist.py" --check-platform) \
+        || die "Spotify Soloist cannot run here. Re-run with --engine go_librespot."
+    log_info "Soloist build for this system: ${platform}"
+
+    glibc=$(getconf GNU_LIBC_VERSION 2>/dev/null | awk '{print $2}')
+    if [ -n "${glibc}" ] && ! version_at_least "${glibc}" "${SOLOIST_MIN_GLIBC}"; then
+        die "Soloist needs glibc ${SOLOIST_MIN_GLIBC} or newer, this system has ${glibc}. Upgrade to Raspberry Pi OS Trixie, or re-run with --engine go_librespot."
+    fi
+
+    if ! systemctl --user is-active --quiet pipewire.service pipewire-pulse.service; then
+        log_info "WARNING: PipeWire does not seem to run for $(whoami). Soloist plays through PipeWire;"
+        log_info "         check the audio setup (documentation/builders/audio.md) if Spotify stays silent."
+    fi
+}
+
+confirm_spotify_terms() {
+    if [ "${ACCEPT_SPOTIFY_TERMS}" = true ]; then
+        return 0
+    fi
+    cat <<EOF
+
+------------------------------------------------------------------------
+ Spotify Soloist
+------------------------------------------------------------------------
+Spotify Soloist is Spotify's own software. It is downloaded from Spotify
+(soloist-builds.spotifycdn.com) onto this box, and a fresh build is
+downloaded every 30 days, because Spotify builds expire after 90 days.
+Spotify does not publish checksums or signatures for these downloads.
+
+Its use is subject to the Spotify Terms and Conditions of Use, and
+Spotify does not allow redistributing it - never share the downloaded
+files or include them in images of this box.
+
+EOF
+    local answer
+    read -r -p "Download Spotify Soloist and accept these terms? [y/N] " answer
+    case "${answer}" in
+        [yY] | [yY][eE][sS]) ;;
+        *) die "Not accepted. Nothing was downloaded." ;;
+    esac
+}
+
+validate_device_name() {
+    # The name goes into a systemd unit: keep it free of quotes, '$', '%' and '\'
+    if ! [[ "${DEVICE_NAME}" =~ ^[A-Za-z0-9][A-Za-z0-9\ ._-]{0,62}$ ]]; then
+        die "Invalid device name '${DEVICE_NAME}'. Use letters, digits, spaces, '.', '_' and '-' (max. 63)."
+    fi
+}
+
+install_soloist_binary() {
+    log_info "Downloading Spotify Soloist into ${SOLOIST_INSTALL_DIR} ..."
+    # Downloads only if no build is installed or an update is due
+    "${VENV_PYTHON}" "${PROJECT_ROOT}/src/jukebox/run_update_soloist.py" --no-restart \
+        || die "Downloading Soloist failed. Check the network and re-run this script."
+    [ -x "${SOLOIST_INSTALL_DIR}/soloist" ] || die "Soloist missing at ${SOLOIST_INSTALL_DIR}/soloist"
+    log_info "Installed: $("${SOLOIST_INSTALL_DIR}/soloist" --version 2>/dev/null)"
+}
+
+# Wait (bounded) for the clock to be synced: without an RTC TLS fails until NTP syncs
+NTP_WAIT='for i in $$(seq 60); do [ "$$(timedatectl show -p NTPSynchronized --value)" = yes ] && exit 0; sleep 2; done'
+
+install_soloist_services() {
+    log_info "Installing systemd user units: ${SOLOIST_UNITS} ..."
+    mkdir -p "${SYSTEMD_USER_DIR}"
+    local updater="${VENV_PYTHON} ${PROJECT_ROOT}/src/jukebox/run_update_soloist.py"
+
+    cat > "${SYSTEMD_USER_DIR}/soloist.service" <<EOF
+# Generated by installation/components/setup_spotify.sh - re-run it to change this unit
+[Unit]
+Description=Spotify Soloist for RPi-Jukebox-RFID
+Documentation=file://${PROJECT_ROOT}/documentation/builders/components/spotify.md
+After=network-online.target pipewire.service pipewire-pulse.service sound.target
+Wants=network-online.target
+ConditionPathExists=${SOLOIST_INSTALL_DIR}/soloist
+
+[Service]
+# SOLOIST_API_KEY=... (mode 600), written by the Web App settings or this script
+EnvironmentFile=-${SOLOIST_API_KEY_FILE}
+# Without an API key Soloist cannot start: skip it instead of failing
+ExecCondition=/bin/sh -c '[ -n "\$\${SOLOIST_API_KEY}" ]'
+ExecStartPre=-/bin/sh -c '${NTP_WAIT}'
+TimeoutStartSec=180
+# The WebSocket API has no authentication: it must only listen on loopback
+ExecStart=${SOLOIST_INSTALL_DIR}/soloist --device-name "${DEVICE_NAME}" --api-key \${SOLOIST_API_KEY} --ws 127.0.0.1:${SOLOIST_WS_PORT} --initial-volume 100 --cache-size 200
+Restart=on-failure
+RestartSec=5
+# Exit code 10: the build expired. Do not restart it, download a fresh one instead.
+RestartPreventExitStatus=10
+ExecStopPost=/bin/sh -c '[ "\$\$EXIT_STATUS" != 10 ] || systemctl --user start --no-block soloist-update-now.service'
+
+[Install]
+WantedBy=default.target
+EOF
+
+    cat > "${SYSTEMD_USER_DIR}/soloist-update.service" <<EOF
+# Generated by installation/components/setup_spotify.sh - re-run it to change this unit
+[Unit]
+Description=Download a fresh Spotify Soloist build when one is due
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStartPre=-/bin/sh -c '${NTP_WAIT}'
+ExecStart=${updater}
+EOF
+
+    cat > "${SYSTEMD_USER_DIR}/soloist-update-now.service" <<EOF
+# Generated by installation/components/setup_spotify.sh - re-run it to change this unit
+[Unit]
+Description=Download a fresh Spotify Soloist build now
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStartPre=-/bin/sh -c '${NTP_WAIT}'
+ExecStart=${updater} --force
+EOF
+
+    cat > "${SYSTEMD_USER_DIR}/soloist-update.timer" <<EOF
+# Generated by installation/components/setup_spotify.sh - re-run it to change this unit
+[Unit]
+Description=Check daily whether Spotify Soloist needs a fresh build
+
+[Timer]
+OnBootSec=15min
+OnCalendar=daily
+RandomizedDelaySec=2h
+# Catch up after the box was switched off
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+EOF
+
+    systemctl --user daemon-reload
+    systemctl --user enable "${SOLOIST_SERVICE}"
+    systemctl --user enable --now soloist-update.timer
+    enable_linger
+}
+
+start_soloist() {
+    log_info "Starting ${SOLOIST_SERVICE} ..."
+    systemctl --user restart "${SOLOIST_SERVICE}" || log_err "Could not start ${SOLOIST_SERVICE}"
+    local i
+    for i in $(seq 15); do
+        if (exec 3<>/dev/tcp/127.0.0.1/${SOLOIST_WS_PORT}) 2>/dev/null; then
+            log_info "Soloist is running."
+            return 0
+        fi
+        sleep 1
+    done
+    if ! grep -q '^SOLOIST_API_KEY=.' "${SOLOIST_API_KEY_FILE}" 2>/dev/null; then
+        log_info "Soloist waits for its API key: save it in the Web App settings (Spotify)."
+    else
+        log_err "Soloist did not start. Check: journalctl --user-unit ${SOLOIST_SERVICE}"
+    fi
+}
+
+disable_soloist() {
+    local unit
+    for unit in soloist-update.timer ${SOLOIST_SERVICE}; do
+        if [ -f "${SYSTEMD_USER_DIR}/${unit}" ]; then
+            log_info "Disabling ${unit} (switching to go-librespot) ..."
+            systemctl --user disable --now "${unit}" 2>/dev/null
+        fi
+    done
+}
+
+disable_go_librespot() {
+    if [ -f "${SERVICE_PATH}" ]; then
+        log_info "Disabling ${SERVICE_NAME} (switching to Spotify Soloist) ..."
+        systemctl --user disable --now "${SERVICE_NAME}" 2>/dev/null
+    fi
+}
+
+enable_linger() {
+    # Keep the user services running when the user is not logged in (otherwise systemd
+    # stops them at logout, which would stop Spotify on a headless box)
+    sudo loginctl enable-linger "$(whoami)" 2>/dev/null || \
+        log_info "Could not enable linger automatically - run 'sudo loginctl enable-linger \$USER' if Spotify stops when you log out."
+}
+
+verify_soloist_install() {
+    log_info "Verifying installation ..."
+    [ -x "${SOLOIST_INSTALL_DIR}/soloist" ] || die "Soloist binary missing at ${SOLOIST_INSTALL_DIR}/soloist"
+    local unit
+    for unit in ${SOLOIST_UNITS}; do
+        [ -f "${SYSTEMD_USER_DIR}/${unit}" ] || die "Unit missing: ${SYSTEMD_USER_DIR}/${unit}"
+    done
+    [ "$(is_service_enabled "${SOLOIST_SERVICE}" --user)" = true ] || die "${SOLOIST_SERVICE} is not enabled."
+    [ "$(is_service_enabled soloist-update.timer --user)" = true ] || die "soloist-update.timer is not enabled."
+    log_info "Verification OK."
+}
+
+print_soloist_instructions() {
+    cat <<EOF
+
+------------------------------------------------------------------------
+ One-time pairing with your Spotify account
+------------------------------------------------------------------------
+Spotify Soloist appears on your network as a Spotify Connect device:
+
+    ${DEVICE_NAME}
+
+  1. Open the Spotify app on your phone or computer (signed in to your
+     Spotify *Premium* account, on the same Wi-Fi as the box).
+  2. Tap the devices icon and select "${DEVICE_NAME}".
+  3. Audio switches to the box. The pairing is stored and survives
+     reboots - you only do this once.
+
+The Web App settings (Spotify) show whether the box is paired, the API
+key, and when Soloist was last updated.
+
+Check the services / logs:
+    systemctl --user status ${SOLOIST_SERVICE} soloist-update.timer
+    journalctl --user-unit ${SOLOIST_SERVICE} -f
+    journalctl --user-unit soloist-update.service --user-unit soloist-update-now.service
+
+See documentation/builders/components/spotify.md
+------------------------------------------------------------------------
+EOF
 }
 
 # -----------------------------------------------------------------------------
@@ -279,7 +534,7 @@ register_backend() {
         systemctl --user stop jukebox-daemon
     fi
 
-    (cd "${PROJECT_ROOT}/src/jukebox" && python run_register_spotify.py "$@") \
+    (cd "${PROJECT_ROOT}/src/jukebox" && "${VENV_PYTHON}" run_register_spotify.py --engine "${ENGINE}" "$@") \
         || log_err "Registering the Spotify backend failed. Re-run: cd src/jukebox && python run_register_spotify.py"
 
     if [ "${daemon_was_active}" = true ]; then
@@ -295,7 +550,7 @@ register_backend() {
 # (For 'interactive'/OAuth the daemon logs an auth URL; complete it on a headless
 # box with `curl http://127.0.0.1:<callback_port>/login?code=...` - see the docs.)
 # -----------------------------------------------------------------------------
-print_auth_instructions() {
+print_go_librespot_instructions() {
     cat <<EOF
 
 ------------------------------------------------------------------------
@@ -331,7 +586,7 @@ EOF
 # -----------------------------------------------------------------------------
 # Basic verification.
 # -----------------------------------------------------------------------------
-verify_install() {
+verify_go_librespot_install() {
     log_info "Verifying installation ..."
     [ -x "${INSTALL_BIN_PATH}" ] || die "go-librespot binary missing at ${INSTALL_BIN_PATH}"
     [ -f "${CONFIG_PATH}" ] || die "Config missing at ${CONFIG_PATH}"
@@ -345,29 +600,76 @@ verify_install() {
 
 usage() {
     cat <<EOF
-Usage: ./${script_name} [run_register_spotify.py options]
+Usage: ./${script_name} [options] [run_register_spotify.py options]
 
-Installs and configures the go-librespot Spotify backend (pinned ${GO_LIBRESPOT_VERSION})
-and enables it in the Jukebox configuration. Options such as --client-id or
---skip-web-api are passed to src/jukebox/run_register_spotify.py.
-The script is idempotent and can be re-run to update.
+Installs and configures the Spotify backend and enables it in the Jukebox configuration.
+The script is idempotent: re-run it to repair, update or switch engines.
+
+Options:
+  --engine ENGINE           soloist (default, Spotify Soloist) or go_librespot
+  --device-name NAME        Spotify Connect name of the box [default: ${DEVICE_NAME}]
+                            (Soloist only; go-librespot reads it from its config.yml)
+  --accept-spotify-terms    Do not ask before downloading Spotify Soloist
+  -h, --help                Show this help
+
+Options such as --client-id, --skip-web-api, --skip-api-key or --replace-api-key are
+passed to src/jukebox/run_register_spotify.py.
 EOF
 }
 
-main() {
-    if [ "${1:-}" = "-h" ] || [ "${1:-}" = "--help" ]; then
-        usage
-        exit 0
-    fi
+parse_args() {
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            -h | --help) usage; exit 0 ;;
+            --engine) ENGINE="$2"; shift 2 ;;
+            --engine=*) ENGINE="${1#*=}"; shift ;;
+            --device-name) DEVICE_NAME="$2"; shift 2 ;;
+            --device-name=*) DEVICE_NAME="${1#*=}"; shift ;;
+            --accept-spotify-terms) ACCEPT_SPOTIFY_TERMS=true; shift ;;
+            *) REGISTER_ARGS+=("$1"); shift ;;
+        esac
+    done
+    case "${ENGINE}" in
+        soloist | go_librespot) ;;
+        go-librespot) ENGINE="go_librespot" ;;
+        *) die "Unknown engine '${ENGINE}'. Use soloist or go_librespot." ;;
+    esac
+}
 
-    log_info "Setting up Spotify backend (go-librespot ${GO_LIBRESPOT_VERSION}) ..."
-    install_binary
-    write_config
-    install_service
+setup_soloist() {
+    log_info "Setting up the Spotify backend with Spotify Soloist ..."
+    validate_device_name
+    check_soloist_system
+    confirm_spotify_terms
     install_python_requirements
-    register_backend "$@"
-    verify_install
-    print_auth_instructions
+    disable_go_librespot
+    install_soloist_binary
+    install_soloist_services
+    register_backend "${REGISTER_ARGS[@]}"
+    start_soloist
+    verify_soloist_install
+    print_soloist_instructions
+}
+
+setup_go_librespot() {
+    log_info "Setting up the Spotify backend with go-librespot ${GO_LIBRESPOT_VERSION} ..."
+    disable_soloist
+    install_go_librespot_binary
+    write_go_librespot_config
+    install_go_librespot_service
+    install_python_requirements
+    register_backend "${REGISTER_ARGS[@]}"
+    verify_go_librespot_install
+    print_go_librespot_instructions
+}
+
+main() {
+    parse_args "$@"
+    if [ "${ENGINE}" = soloist ]; then
+        setup_soloist
+    else
+        setup_go_librespot
+    fi
     log_info "Done."
 }
 

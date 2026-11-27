@@ -4,21 +4,24 @@ Setup tool to register the Spotify player backend with the Jukebox.
 
 Run this once on the box (``installation/components/setup_spotify.sh`` calls it) to:
 
-1. Enable the Spotify backend (``spotify.enable``) in the Jukebox configuration.
-2. Migrate cards of the former ``play_spotify`` alias to ``play_single`` cards
+1. Enable the Spotify backend (``spotify.enable``) in the Jukebox configuration and select
+   its playback engine (``spotify.engine``: ``soloist`` or ``go_librespot``).
+2. With Soloist: store the Soloist API key (asked for with hidden input, never shown).
+3. Migrate cards of the former ``play_spotify`` alias to ``play_single`` cards
    with ``provider: spotify``.
-3. Optionally connect the Spotify Web API, which the Web App uses to browse your
+4. Optionally connect the Spotify Web API, which the Web App uses to browse your
    playlists and albums and to search: store the Spotify app ``client_id`` and
    complete the one-time **Authorization Code + PKCE** login. The resulting token
    is cached and refreshed automatically.
 
-The Web API connection can also be set up later from the Web App settings.
+The API key and the Web API connection can also be set up later from the Web App settings.
 
 > [!NOTE]
 > Requires a Spotify Developer app whose redirect URI is registered as
 > ``http://127.0.0.1:<port>/callback`` (IP, not ``localhost``).
 """
 import argparse
+import getpass
 import logging
 import os
 
@@ -28,6 +31,7 @@ import jukebox.plugs
 jukebox.plugs.ALLOW_DIRECT_IMPORTS = True
 import components.hostif.linux as host  # noqa: E402
 import components.player.spotify_plugin as spotify_plugin  # noqa: E402
+from components.player.backends.spotify import soloist_service  # noqa: E402
 
 # Create logger
 logger = logging.getLogger()
@@ -41,11 +45,36 @@ logger.addHandler(logconsole)
 cfg = jukebox.cfghandler.get_handler('jukebox')
 
 
-def enable_backend(conffile: str):
+def enable_backend(conffile: str, engine: str = None):
     jukebox.cfghandler.load_yaml(cfg, conffile)
     cfg.setn('spotify', 'enable', value=True)
+    if engine:
+        cfg.setn('spotify', 'engine', value=engine)
     jukebox.cfghandler.write_yaml(cfg, conffile, only_if_changed=True)
-    print(f"Spotify backend enabled in '{conffile}'")
+    print(f"Spotify backend enabled in '{conffile}' (engine: {spotify_plugin.engine_name()})")
+
+
+def store_soloist_api_key(force_prompt: bool = False):
+    """Ask for the Soloist API key with hidden input, unless one is stored already."""
+    filename = spotify_plugin.soloist_api_key_file()
+    if soloist_service.api_key_configured(filename) and not force_prompt:
+        print(f"A Soloist API key is already stored in '{filename}'")
+        return
+    print("\nSoloist needs an API key. Create one with your Spotify Premium account at")
+    print("  https://developer.spotify.com/dashboard/soloist")
+    print("It is not the Client ID of a Spotify Web API app.")
+    while True:
+        api_key = getpass.getpass("Paste the Soloist API key (hidden, empty to skip): ").strip()
+        if not api_key:
+            print("No API key stored. Soloist starts once you save one in the Web App settings.")
+            return
+        try:
+            soloist_service.write_api_key(filename, api_key)
+        except ValueError as e:
+            print(f"{e}. Please try again.")
+            continue
+        print(f"Soloist API key stored in '{filename}' (readable only by you)")
+        return
 
 
 def migrate_cards():
@@ -95,6 +124,13 @@ def main():
     parser.add_argument("-c", "--conffile",
                         help=f"Jukebox configuration file [default: '{cfg_file_default}']",
                         metavar="FILE", default=cfg_file_default)
+    parser.add_argument("--engine", choices=sorted(spotify_plugin.ENGINES),
+                        help="Playback engine [default: keep the configured engine]", default=None)
+    parser.add_argument("--skip-api-key",
+                        help="Do not ask for the Soloist API key", action="store_true", default=False)
+    parser.add_argument("--replace-api-key",
+                        help="Ask for a new Soloist API key even if one is stored",
+                        action="store_true", default=False)
     parser.add_argument("--client-id",
                         help="Spotify app client id for the Web API (asked for interactively if not given)",
                         default=None)
@@ -117,7 +153,9 @@ def main():
         print("Don't forget to start the service again :-)")
         return
 
-    enable_backend(args.conffile)
+    enable_backend(args.conffile, args.engine)
+    if spotify_plugin.engine_name() == 'soloist' and not args.skip_api_key:
+        store_soloist_api_key(force_prompt=args.replace_api_key)
     migrate_cards()
 
     if args.skip_web_api:

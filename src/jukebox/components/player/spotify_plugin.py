@@ -118,9 +118,13 @@ def soloist_api_key_file() -> str:
                                         value='../../shared/settings/soloist.env'))
 
 
+def soloist_install_dir() -> str:
+    return resolve_path(cfg.setndefault('spotify', 'soloist', 'install_dir', value='~/.local/lib/soloist'))
+
+
 def soloist_update_status_file() -> str:
     return resolve_path(cfg.setndefault('spotify', 'soloist', 'update_status_file',
-                                        value='../../shared/soloist/status.json'))
+                                        value='~/.local/lib/soloist/status.json'))
 
 
 def soloist_service_unit() -> str:
