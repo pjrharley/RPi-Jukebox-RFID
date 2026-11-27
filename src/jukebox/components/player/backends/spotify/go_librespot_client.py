@@ -28,10 +28,12 @@ import logging
 
 import requests
 
+from .engine import SpotifyEngineError
+
 logger = logging.getLogger('jb.spotify.golibrespot')
 
 
-class GoLibrespotError(Exception):
+class GoLibrespotError(SpotifyEngineError):
     """Raised when a go-librespot request fails."""
     pass
 

@@ -7,6 +7,7 @@ import jukebox.publishing as publishing
 
 from components.player.backends.spotify import SpotifyBackend, map_status
 from components.player.backends.spotify.go_librespot_client import GoLibrespotError
+from components.player.backends.spotify.go_librespot_engine import GoLibrespotEngine, parse_status
 
 
 PLAYING = {
@@ -51,11 +52,16 @@ def inline_threads(monkeypatch):
 def make_backend(raw=None, web_api=None):
     client = Mock()
     client.status.return_value = raw
-    return SpotifyBackend(client, web_api)
+    return SpotifyBackend(GoLibrespotEngine(client), web_api)
+
+
+def status_of(raw):
+    """The playerstatus published for a raw go-librespot status."""
+    return map_status(parse_status(raw))
 
 
 def test_map_status_without_session_is_stopped():
-    assert map_status(None) == {
+    assert status_of(None) == {
         'state': 'stop',
         'random': '0',
         'repeat': '0',
@@ -65,7 +71,7 @@ def test_map_status_without_session_is_stopped():
 
 
 def test_map_status_uses_shared_playerstatus_shape():
-    assert map_status(PLAYING) == {
+    assert status_of(PLAYING) == {
         'state': 'play',
         'random': '0',
         'repeat': '0',
@@ -91,12 +97,12 @@ def test_map_status_uses_shared_playerstatus_shape():
     ({'repeat_track': True}, {'repeat': '1', 'single': '1'}),
 ])
 def test_map_status_states_and_modes(raw, expected):
-    status = map_status(raw)
+    status = status_of(raw)
     assert {key: status[key] for key in expected} == expected
 
 
 def test_stopped_status_has_no_current_song():
-    assert 'songid' not in map_status({'stopped': True, 'track': PLAYING['track']})
+    assert 'songid' not in status_of({'stopped': True, 'track': PLAYING['track']})
 
 
 def test_inactive_backend_does_not_publish_status(publisher):
@@ -108,23 +114,23 @@ def test_inactive_backend_does_not_publish_status(publisher):
     assert backend.playerstatus()['state'] == 'play'
 
     backend.set_active(True)
-    publisher.send.assert_called_once_with('playerstatus', map_status(PLAYING))
+    publisher.send.assert_called_once_with('playerstatus', status_of(PLAYING))
     publisher.reset_mock()
 
     backend._status_poll()
-    publisher.send.assert_called_once_with('playerstatus', map_status(PLAYING))
+    publisher.send.assert_called_once_with('playerstatus', status_of(PLAYING))
 
 
 def test_unreachable_go_librespot_reports_stopped(publisher):
     backend = make_backend()
-    backend.client.status.side_effect = GoLibrespotError('down')
+    backend.engine.client.status.side_effect = GoLibrespotError('down')
     backend.set_active(True)
     publisher.reset_mock()
 
     backend._status_poll()
 
     assert backend.connected is False
-    publisher.send.assert_called_once_with('playerstatus', map_status(None))
+    publisher.send.assert_called_once_with('playerstatus', status_of(None))
 
 
 # go-librespot 0.7.4 leaves play_origin_device_id empty for Spotify Connect playback
@@ -144,7 +150,7 @@ def test_spotify_connect_resume_selects_backend(publisher, inline_threads):
     backend.on_external_playback = Mock()
     backend._status_poll()
 
-    backend.client.status.return_value = PLAYING
+    backend.engine.client.status.return_value = PLAYING
     backend._status_poll()
 
     backend.on_external_playback.assert_called_once_with()
@@ -189,7 +195,7 @@ def test_backend_switch_during_status_request_does_not_select_backend(publisher,
     def status_during_switch():
         backend._active = False
         return PLAYING
-    backend.client.status.side_effect = status_during_switch
+    backend.engine.client.status.side_effect = status_during_switch
     backend._status_poll()
 
     backend.on_external_playback.assert_not_called()
@@ -222,7 +228,7 @@ def test_no_connect_handover_after_exit(publisher, inline_threads):
 def test_seek_converts_seconds_to_milliseconds():
     backend = make_backend()
     backend.seek('12.3456')
-    backend.client.seek.assert_called_once_with(12346)
+    backend.engine.client.seek.assert_called_once_with(12346)
 
 
 @pytest.mark.parametrize(
@@ -237,18 +243,18 @@ def test_seek_converts_seconds_to_milliseconds():
 def test_seek_relative_stays_within_track(position, seconds, expected):
     backend = make_backend({**PLAYING, 'track': {**PLAYING['track'], 'position': position, 'duration': 180000}})
     backend.seek_relative(seconds)
-    backend.client.seek.assert_called_once_with(expected)
+    backend.engine.client.seek.assert_called_once_with(expected)
 
 
 def test_seek_relative_without_session_seeks_to_start():
     backend = make_backend(None)
     backend.seek_relative(-10)
-    backend.client.seek.assert_called_once_with(0)
+    backend.engine.client.seek.assert_called_once_with(0)
 
 
 def test_stop_never_raises():
     backend = make_backend()
-    backend.client.stop.side_effect = GoLibrespotError('down')
+    backend.engine.client.stop.side_effect = GoLibrespotError('down')
     backend.stop()
 
 
@@ -256,16 +262,16 @@ def test_stop_skips_paused_player():
     # go-librespot 0.7.4 panics on /player/stop while paused
     backend = make_backend({**PLAYING, 'paused': True})
     backend.stop()
-    backend.client.stop.assert_not_called()
+    backend.engine.client.stop.assert_not_called()
 
-    backend.client.status.return_value = PLAYING
+    backend.engine.client.status.return_value = PLAYING
     backend.stop()
-    backend.client.stop.assert_called_once_with()
+    backend.engine.client.stop.assert_called_once_with()
 
 
 def test_stop_never_raises_when_status_fails():
     backend = make_backend()
-    backend.client.status.side_effect = GoLibrespotError('down')
+    backend.engine.client.status.side_effect = GoLibrespotError('down')
     backend.stop()
 
 
@@ -273,8 +279,8 @@ def test_pause_state():
     backend = make_backend()
     backend.pause()
     backend.pause(0)
-    backend.client.pause.assert_called_once_with()
-    backend.client.resume.assert_called_once_with()
+    backend.engine.client.pause.assert_called_once_with()
+    backend.engine.client.resume.assert_called_once_with()
 
 
 @pytest.mark.parametrize(('raw', 'expected'), [
@@ -288,7 +294,7 @@ def test_repeat_toggle_cycles_like_mpd(raw, expected):
 
     backend.repeat()
 
-    assert backend.client.set_repeat.call_args == expected
+    assert backend.engine.client.set_repeat.call_args == expected
 
 
 def test_shuffle_toggle():
@@ -297,7 +303,7 @@ def test_shuffle_toggle():
 
     backend.shuffle()
 
-    backend.client.set_shuffle.assert_called_once_with(False)
+    backend.engine.client.set_shuffle.assert_called_once_with(False)
 
 
 def test_play_content_normalizes_and_remembers_uri():
@@ -308,7 +314,7 @@ def test_play_content_normalizes_and_remembers_uri():
     backend.replay()
     backend.play_album('Me', 'Liked Songs', 'spotify:user:me:collection')
 
-    assert backend.client.load.call_args_list == [
+    assert backend.engine.client.load.call_args_list == [
         call('spotify:track:TID'),
         call('spotify:playlist:PID'),
         call('spotify:playlist:PID'),
@@ -328,17 +334,17 @@ def test_replay_if_stopped():
 
     backend.replay_if_stopped()
 
-    backend.client.load.assert_called_once_with('spotify:album:AID')
+    backend.engine.client.load.assert_called_once_with('spotify:album:AID')
 
 
 def test_volume_is_scaled_to_percent():
     backend = make_backend()
-    backend.client.get_volume.return_value = {'value': 32768, 'max': 65535}
+    backend.engine.client.get_volume.return_value = {'value': 32768, 'max': 65535}
 
     assert backend.get_volume() == 50
     backend.set_volume(25)
 
-    backend.client.set_volume.assert_called_once_with(16384)
+    backend.engine.client.set_volume.assert_called_once_with(16384)
 
 
 def test_library_source_describes_spotify_views():

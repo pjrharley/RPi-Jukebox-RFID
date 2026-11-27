@@ -7,6 +7,7 @@ import jukebox.publishing as publishing
 
 from components.player.backends.spotify import SpotifyBackend, resume
 from components.player.backends.spotify.go_librespot_client import GoLibrespotError
+from components.player.backends.spotify.go_librespot_engine import GoLibrespotEngine
 from components.player.backends.spotify.resume import ResumeStore
 
 SHOW = 'spotify:show:SHOW'
@@ -29,7 +30,7 @@ def publisher(monkeypatch):
 def make_backend(store=None):
     client = Mock()
     client.status.return_value = None
-    return SpotifyBackend(client, resume_store=store or ResumeStore())
+    return SpotifyBackend(GoLibrespotEngine(client), resume_store=store or ResumeStore())
 
 
 def test_store_persists_and_reloads(tmp_path):
@@ -102,9 +103,9 @@ def test_store_drops_the_least_recently_played(monkeypatch):
 def test_playing_show_tracks_episode_and_position():
     backend = make_backend()
     backend.play_album('Author', 'Book', SHOW)
-    backend.client.load.assert_called_once_with(SHOW)
+    backend.engine.client.load.assert_called_once_with(SHOW)
 
-    backend.client.status.return_value = episode_status(position=61000)
+    backend.engine.client.status.return_value = episode_status(position=61000)
     backend._status_poll()
 
     assert backend.resume_store.get(SHOW)['episode'] == EPISODE
@@ -118,7 +119,7 @@ def test_show_resumes_at_saved_episode_and_position():
 
     backend.play_album('Author', 'Book', 'https://open.spotify.com/audiobook/SHOW')
 
-    assert backend.client.method_calls == [
+    assert backend.engine.client.method_calls == [
         call.load(SHOW, play=False, skip_to_uri=EPISODE),
         call.seek(61000),
         call.resume(),
@@ -132,7 +133,7 @@ def test_single_episode_resumes_at_saved_position():
 
     backend.play_single(EPISODE)
 
-    assert backend.client.method_calls == [
+    assert backend.engine.client.method_calls == [
         call.load(EPISODE, play=False, skip_to_uri=None),
         call.seek(30000),
         call.resume(),
@@ -142,7 +143,7 @@ def test_single_episode_resumes_at_saved_position():
 def test_music_is_not_tracked():
     backend = make_backend()
     backend.play_album('Artist', 'Album', 'spotify:album:AID')
-    backend.client.status.return_value = episode_status()
+    backend.engine.client.status.return_value = episode_status()
     backend._status_poll()
 
     assert backend.resume_store.get('spotify:album:AID') is None
@@ -156,7 +157,7 @@ def test_status_read_before_a_load_is_not_tracked():
         # Book B is loaded while the status of book A is read
         backend.play_album('Author', 'Book B', 'spotify:show:B')
         return episode_status(uri='spotify:episode:OF_A', position=99000)
-    backend.client.status.side_effect = status_during_load
+    backend.engine.client.status.side_effect = status_during_load
     backend._status_poll()
 
     assert backend.resume_store.get('spotify:show:B') is None
@@ -165,9 +166,9 @@ def test_status_read_before_a_load_is_not_tracked():
 def test_finished_show_starts_over():
     backend = make_backend()
     backend.play_album('Author', 'Book', SHOW)
-    backend.client.status.return_value = episode_status(position=595000, duration=600000)
+    backend.engine.client.status.return_value = episode_status(position=595000, duration=600000)
     backend._status_poll()
-    backend.client.status.return_value = {'stopped': True, 'paused': False, 'track': None}
+    backend.engine.client.status.return_value = {'stopped': True, 'paused': False, 'track': None}
     backend._status_poll()
 
     assert backend.resume_store.get(SHOW) is None
@@ -176,9 +177,9 @@ def test_finished_show_starts_over():
 def test_stopped_show_keeps_its_position():
     backend = make_backend()
     backend.play_album('Author', 'Book', SHOW)
-    backend.client.status.return_value = episode_status(position=60000)
+    backend.engine.client.status.return_value = episode_status(position=60000)
     backend._status_poll()
-    backend.client.status.return_value = {'stopped': True, 'paused': False, 'track': None}
+    backend.engine.client.status.return_value = {'stopped': True, 'paused': False, 'track': None}
     backend._status_poll()
 
     assert backend.resume_store.get(SHOW)['position_ms'] == 60000
@@ -188,11 +189,11 @@ def test_failed_resume_plays_from_the_beginning():
     store = ResumeStore()
     store.update(SHOW, 'spotify:episode:GONE', 61000, 600000)
     backend = make_backend(store)
-    backend.client.load.side_effect = [GoLibrespotError('not in context'), None]
+    backend.engine.client.load.side_effect = [GoLibrespotError('not in context'), None]
 
     backend.play_album('Author', 'Book', SHOW)
 
-    assert backend.client.load.call_args_list[-1] == call(SHOW)
+    assert backend.engine.client.load.call_args_list[-1] == call(SHOW)
     assert store.get(SHOW) is None
 
 
@@ -201,11 +202,11 @@ def test_replay_starts_over():
     store.update(SHOW, EPISODE, 61000, 600000)
     backend = make_backend(store)
     backend.play_album('Author', 'Book', SHOW)
-    backend.client.reset_mock()
+    backend.engine.client.reset_mock()
 
     backend.replay()
 
-    backend.client.load.assert_called_once_with(SHOW)
+    backend.engine.client.load.assert_called_once_with(SHOW)
     assert store.get(SHOW) is None
 
 
@@ -213,7 +214,7 @@ def test_switching_backend_or_connect_playback_stops_tracking():
     backend = make_backend()
     backend.play_album('Author', 'Book', SHOW)
     backend.set_active(False)
-    backend.client.status.return_value = episode_status()
+    backend.engine.client.status.return_value = episode_status()
     backend._status_poll()
 
     assert backend.resume_store.get(SHOW) is None
@@ -223,7 +224,7 @@ def test_switching_content_saves_the_position_at_once(tmp_path):
     path = tmp_path / 'resume.json'
     backend = make_backend(ResumeStore(str(path)))
     backend.play_album('Author', 'Book', SHOW)
-    backend.client.status.return_value = episode_status(position=61000)
+    backend.engine.client.status.return_value = episode_status(position=61000)
     backend._status_poll()
 
     backend.play_single('spotify:track:T')

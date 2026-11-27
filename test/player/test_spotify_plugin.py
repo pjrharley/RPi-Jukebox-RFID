@@ -69,6 +69,24 @@ def test_enabled_spotify_registers_backend_and_account(registered):
     assert registered.call_args.kwargs == {'name': 'spotify', 'package': 'player'}
 
 
+def test_go_librespot_is_the_default_engine(config):
+    engine = spotify_plugin.create_engine()
+
+    assert engine.player_type() == 'go-librespot'
+    assert engine.client.base_url == 'http://localhost:3678'
+
+
+def test_unknown_engine_disables_backend(registered, config):
+    config.setn('spotify', 'engine', value='nope')
+    coordinator = PlayerCoordinator()
+    coordinator.register_backend('mpd', mpd_backend())
+
+    with pytest.raises(ValueError, match="Unknown Spotify engine 'nope'"):
+        spotify_plugin.create_engine()
+    assert spotify_plugin.register_spotify_backend(coordinator, 'components.player.plugin') is None
+    assert coordinator.list_backends() == ['mpd']
+
+
 def test_registration_errors_do_not_propagate(registered, monkeypatch):
     monkeypatch.setattr(spotify_plugin, 'create_web_api', Mock(side_effect=RuntimeError('broken')))
     coordinator = PlayerCoordinator()
@@ -83,22 +101,22 @@ def test_spotify_cards_switch_backends_through_coordinator(registered):
     coordinator = PlayerCoordinator()
     coordinator.register_backend('mpd', mpd)
     backend = spotify_plugin.register_spotify_backend(coordinator, 'components.player.plugin')
-    backend.client = Mock()
-    backend.client.status.return_value = {'stopped': False, 'paused': False}
+    backend.engine.client = Mock()
+    backend.engine.client.status.return_value = {'stopped': False, 'paused': False}
 
     coordinator.play_album('Artist', 'Album', 'spotify:album:AID', 'spotify')
 
     mpd.stop.assert_called_once_with()
     mpd.set_active.assert_called_with(False)
-    backend.client.load.assert_called_once_with('spotify:album:AID')
+    backend.engine.client.load.assert_called_once_with('spotify:album:AID')
     assert coordinator.get_active_backend() == 'spotify'
 
     coordinator.stop()
-    backend.client.stop.assert_called_once_with()
+    backend.engine.client.stop.assert_called_once_with()
 
     coordinator.play_album('Artist', 'Local Album')
 
-    assert backend.client.stop.call_count == 2
+    assert backend.engine.client.stop.call_count == 2
     mpd.play_album.assert_called_once_with('Artist', 'Local Album')
     assert coordinator.get_active_backend() == 'mpd'
 
@@ -108,9 +126,9 @@ def test_spotify_connect_playback_selects_backend(registered):
     coordinator = PlayerCoordinator()
     coordinator.register_backend('mpd', mpd)
     backend = spotify_plugin.register_spotify_backend(coordinator, 'components.player.plugin')
-    backend.client = Mock()
+    backend.engine.client = Mock()
     # Spotify Connect playback, which go-librespot reports without play_origin_device_id
-    backend.client.status.return_value = {'stopped': False, 'paused': False, 'play_origin_device_id': None}
+    backend.engine.client.status.return_value = {'stopped': False, 'paused': False, 'play_origin_device_id': None}
 
     backend._status_poll()
 

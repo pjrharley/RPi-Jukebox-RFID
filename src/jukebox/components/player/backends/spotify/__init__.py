@@ -1,6 +1,6 @@
 # RPi-Jukebox-RFID Version 3
 # Copyright (c) See file LICENSE in project root folder
-"""Spotify player backend (go-librespot)
+"""Spotify player backend
 
 Implements the player backend contract (see ``documentation/developers/player-backends.md``)
 for Spotify. The backend is registered with the player coordinator as ``spotify``;
@@ -12,8 +12,8 @@ cards, the Web App and all other components keep talking to ``player.ctrl``.
   ``play_single`` and ``play_album`` with ``provider='spotify'`` and the Spotify URI
   as content URI
 * Podcasts, audiobooks and single episodes resume where they stopped (see :mod:`resume`)
-* Transport controls, seek, shuffle and repeat through go-librespot
-* Status polling of go-librespot; ``playerstatus`` is published in the same shape
+* Transport controls, seek, shuffle and repeat through the playback engine
+* Status polling of the engine; ``playerstatus`` is published in the same shape
   as the MPD backend, but only while this backend is active
 * Library source with the user's playlists, saved albums, Liked Songs, podcasts and
   audiobooks (Spotify Web API)
@@ -26,19 +26,20 @@ cards, the Web App and all other components keep talking to ``player.ctrl``.
 
 ## Integration
 
-Playback runs on **go-librespot**, a local Spotify Connect daemon exposing a
-REST API. Library browsing and cover art use the Spotify **Web API** via spotipy
-(see :mod:`web_api`) and are optional: without Web API authorization, cards and
-playback keep working, only the library listings stay empty.
+Playback runs on a local Spotify Connect **engine** (see :mod:`engine`), currently
+**go-librespot** (:mod:`go_librespot_engine`). Library browsing and cover art use the
+Spotify **Web API** via spotipy (see :mod:`web_api`) and are optional: without Web API
+authorization, cards and playback keep working, only the library listings stay empty.
 """
 import logging
 import threading
+from typing import Optional
 
 import jukebox.multitimer as multitimer
 import jukebox.publishing as publishing
 
 from . import uri_utils
-from .go_librespot_client import GoLibrespotClient, GoLibrespotError
+from .engine import EngineState, SpotifyEngine, SpotifyEngineError
 from .resume import RESUMABLE_TYPES, ResumeStore, is_finished
 from .web_api import SpotifyWebApi
 
@@ -47,13 +48,13 @@ logger = logging.getLogger('jb.spotify')
 PROVIDER = 'spotify'
 
 
-def map_status(raw) -> dict:
-    """Map a raw go-librespot ``/status`` response to the shared ``playerstatus`` shape.
+def map_status(state: Optional[EngineState]) -> dict:
+    """Map an engine state to the shared ``playerstatus`` shape.
 
     The keys mirror the subset of the MPD status the Web App and other components
     consume (``state``, ``songid``, ``title``, ``elapsed`` in seconds, ...).
 
-    :param raw: Raw dict from :meth:`GoLibrespotClient.status`, or None
+    :param state: State from :meth:`SpotifyEngine.status`, or None without a Spotify session
     """
     status = {
         'state': 'stop',
@@ -62,51 +63,44 @@ def map_status(raw) -> dict:
         'single': '0',
         'provider': PROVIDER,
     }
-    if not raw:
+    if state is None:
         return status
 
-    if raw.get('stopped'):
-        status['state'] = 'stop'
-    elif raw.get('paused'):
-        status['state'] = 'pause'
-    else:
-        status['state'] = 'play'
+    status['state'] = state.state
+    status['random'] = '1' if state.shuffle else '0'
+    status['repeat'] = '1' if (state.repeat_context or state.repeat_track) else '0'
+    status['single'] = '1' if state.repeat_track else '0'
 
-    repeat_track = bool(raw.get('repeat_track'))
-    status['random'] = '1' if raw.get('shuffle_context') else '0'
-    status['repeat'] = '1' if (raw.get('repeat_context') or repeat_track) else '0'
-    status['single'] = '1' if repeat_track else '0'
+    if state.context_uri:
+        status['context_uri'] = state.context_uri
 
-    if raw.get('context_uri'):
-        status['context_uri'] = raw['context_uri']
-
-    track = raw.get('track')
-    if track and not raw.get('stopped'):
+    track = state.track
+    if track is not None and state.state != 'stop':
         status.update({
-            'songid': track.get('uri'),
-            'file': track.get('uri'),
-            'title': track.get('name'),
-            'artist': ', '.join(track.get('artist_names') or []),
-            'album': track.get('album_name'),
-            'cover_url': track.get('album_cover_url'),
-            'elapsed': f"{(track.get('position') or 0) / 1000:.3f}",
-            'duration': f"{(track.get('duration') or 0) / 1000:.3f}",
+            'songid': track.uri,
+            'file': track.uri,
+            'title': track.name,
+            'artist': ', '.join(track.artists),
+            'album': track.album,
+            'cover_url': track.cover_url,
+            'elapsed': f"{track.position_ms / 1000:.3f}",
+            'duration': f"{track.duration_ms / 1000:.3f}",
         })
     return status
 
 
 class SpotifyBackend:
-    """Player backend for Spotify playback through go-librespot.
+    """Player backend for Spotify playback through a Spotify Connect engine.
 
-    :param client: go-librespot REST client
+    :param engine: Playback engine, e.g. :class:`go_librespot_engine.GoLibrespotEngine`
     :param web_api: Spotify Web API wrapper for library browsing and cover art
     :param poll_interval: Status poll interval in seconds
     :param resume_store: Resume positions of podcasts and audiobooks (kept in memory if None)
     """
 
-    def __init__(self, client: GoLibrespotClient, web_api: SpotifyWebApi = None, poll_interval: float = 0.25,
+    def __init__(self, engine: SpotifyEngine, web_api: SpotifyWebApi = None, poll_interval: float = 0.25,
                  resume_store: ResumeStore = None):
-        self.client = client
+        self.engine = engine
         self.web_api = web_api
         self.poll_interval = poll_interval
         self.resume_store = resume_store or ResumeStore()
@@ -127,7 +121,8 @@ class SpotifyBackend:
         self._closing = False
 
     def start(self):
-        """Start polling go-librespot for status."""
+        """Start the engine and poll it for status."""
+        self.engine.start()
         self.status_thread = multitimer.GenericEndlessTimerClass('spotify.timer_status',
                                                                  self.poll_interval, self._status_poll)
         self.status_thread.start()
@@ -139,6 +134,10 @@ class SpotifyBackend:
         if self.status_thread is None:
             return None
         self.status_thread.close()
+        try:
+            self.engine.close()
+        except Exception as e:
+            logger.warning(f"Could not close the Spotify engine: {e}")
         return self.status_thread.timer_thread
 
     def set_active(self, active):
@@ -150,20 +149,20 @@ class SpotifyBackend:
 
     # -- status -------------------------------------------------------------
     def _status_poll(self):
-        """Poll go-librespot and publish the mapped status while active."""
+        """Poll the engine and publish the mapped status while active."""
         load_generation = self._load_generation
         # A backend switch during the status request must not look like Connect playback
         was_active = self._active
         try:
-            raw = self.client.status()
+            state = self.engine.status()
             self.connected = True
-        except GoLibrespotError as e:
+        except SpotifyEngineError as e:
             if self.connected:
-                logger.warning(f"Lost connection to go-librespot: {e}")
-            raw = None
+                logger.warning(f"Lost connection to {self.engine.player_type()}: {e}")
+            state = None
             self.connected = False
 
-        status = map_status(raw)
+        status = map_status(state)
         playing = status['state'] == 'play'
         # The coordinator activates the backend before it loads content, so playback
         # that starts while the backend is inactive was started from a Spotify app
@@ -172,8 +171,8 @@ class SpotifyBackend:
         self._was_playing = playing
         with self._status_lock:
             self._status = status
-        if raw and load_generation == self._load_generation:
-            self._track_resume(raw)
+        if state is not None and load_generation == self._load_generation:
+            self._track_resume(state)
 
         if started_externally and self.on_external_playback is not None:
             logger.info("Spotify Connect playback started from another device")
@@ -190,23 +189,23 @@ class SpotifyBackend:
         if not self._closing:
             self.on_external_playback()
 
-    def _track_resume(self, raw: dict):
+    def _track_resume(self, state: EngineState):
         """Remember the episode and position of the podcast or audiobook playing."""
         content_uri = self._resume_uri
         if content_uri is None:
             return
-        track = raw.get('track') or {}
-        if raw.get('stopped') or not track:
+        track = state.track
+        if state.state == 'stop' or track is None:
             # Playback ended: a show or episode that was heard to the end starts over next time
             entry = self.resume_store.get(content_uri)
             if entry and is_finished(entry):
                 self.resume_store.remove(content_uri)
             self.resume_store.save(force=True)
             return
-        if not (track.get('uri') or '').startswith('spotify:episode:'):
+        if not (track.uri or '').startswith('spotify:episode:'):
             return
-        self.resume_store.update(content_uri, track['uri'], track.get('position') or 0, track.get('duration') or 0)
-        self.resume_store.save(force=bool(raw.get('paused')))
+        self.resume_store.update(content_uri, track.uri, track.position_ms, track.duration_ms)
+        self.resume_store.save(force=state.state == 'pause')
 
     def _stop_tracking(self):
         self._resume_uri = None
@@ -220,25 +219,21 @@ class SpotifyBackend:
         return self.playerstatus()
 
     def get_player_type_and_version(self):
-        return 'go-librespot'
+        return self.engine.player_type()
 
     # -- transport ----------------------------------------------------------
     def play(self):
-        self.client.resume()
+        self.engine.resume()
 
     def resume(self):
-        self.client.resume()
+        self.engine.resume()
 
     def stop(self):
         # Never raise: the coordinator stops the active backend before switching,
-        # which must succeed even if go-librespot is not running
+        # which must succeed even if the engine is not running
         try:
-            raw = self.client.status()
-            # go-librespot 0.7.4 crashes when stopped while paused, and a paused player is silent
-            if raw and raw.get('paused'):
-                return
-            self.client.stop()
-        except GoLibrespotError as e:
+            self.engine.stop()
+        except SpotifyEngineError as e:
             logger.warning(f"Could not stop Spotify playback: {e}")
         finally:
             self.resume_store.save(force=True)
@@ -246,31 +241,32 @@ class SpotifyBackend:
     def pause(self, state: int = 1):
         """Enforce pause to state (1: pause, 0: resume)"""
         if state:
-            self.client.pause()
+            self.engine.pause()
         else:
-            self.client.resume()
+            self.engine.resume()
 
     def toggle(self):
-        self.client.playpause()
+        self.engine.toggle()
 
     def prev(self):
-        self.client.prev()
+        self.engine.prev()
 
     def next(self):
-        self.client.next()
+        self.engine.next()
 
     def seek(self, new_time):
         """Seek to an absolute position in seconds (the unit shared with the MPD backend)"""
-        self.client.seek(round(float(new_time) * 1000))
+        self.engine.seek(round(float(new_time) * 1000))
 
     def seek_relative(self, seconds):
         """Seek forwards (positive) or backwards (negative) by seconds, staying within the current track"""
-        track = (self.client.status() or {}).get('track') or {}
-        position = (track.get('position') or 0) + round(float(seconds) * 1000)
-        duration = track.get('duration') or 0
+        state = self.engine.status()
+        track = state.track if state is not None else None
+        position = (track.position_ms if track else 0) + round(float(seconds) * 1000)
+        duration = track.duration_ms if track else 0
         if duration:
             position = min(position, duration)
-        self.client.seek(max(0, position))
+        self.engine.seek(max(0, position))
 
     def replay(self):
         """Play the last played Spotify content from the beginning"""
@@ -289,16 +285,16 @@ class SpotifyBackend:
 
     def shuffle(self, option='toggle'):
         if option == 'toggle':
-            self.client.set_shuffle(self.playerstatus()['random'] == '0')
+            self.engine.set_shuffle(self.playerstatus()['random'] == '0')
         elif option == 'enable':
-            self.client.set_shuffle(True)
+            self.engine.set_shuffle(True)
         elif option == 'disable':
-            self.client.set_shuffle(False)
+            self.engine.set_shuffle(False)
         else:
             logger.error(f"'{option}' does not exist for 'shuffle'")
 
     def _repeatmode(self, mode):
-        self.client.set_repeat(context=mode == 'repeat', track=mode == 'single')
+        self.engine.set_repeat(context=mode == 'repeat', track=mode == 'single')
 
     def repeat(self, option='toggle'):
         status = self.playerstatus()
@@ -323,12 +319,10 @@ class SpotifyBackend:
             logger.error(f"'{option}' does not exist for 'repeat'")
 
     def get_volume(self):
-        volume = self.client.get_volume()
-        return round(100 * volume['value'] / volume['max']) if volume.get('max') else 0
+        return self.engine.get_volume()
 
     def set_volume(self, volume):
-        maximum = self.client.get_volume().get('max') or 100
-        self.client.set_volume(round(int(volume) * maximum / 100))
+        self.engine.set_volume(int(volume))
         return self.get_volume()
 
     # -- content ------------------------------------------------------------
@@ -344,7 +338,7 @@ class SpotifyBackend:
             self._resume(normalized, entry)
         else:
             logger.info(f"Play Spotify content: '{normalized}'")
-            self.client.load(normalized)
+            self.engine.load(normalized)
         self.last_played_uri = normalized
         self._resume_uri = normalized if resumable else None
         self._load_generation += 1
@@ -354,15 +348,12 @@ class SpotifyBackend:
         skip_to_uri = entry['episode'] if entry['episode'] != uri else None
         logger.info(f"Resume Spotify content '{uri}' at {entry['position_ms'] / 1000:.0f} s of '{entry['episode']}'")
         try:
-            # Load paused and seek first, so the start of the episode is not heard
-            self.client.load(uri, play=False, skip_to_uri=skip_to_uri)
-            self.client.seek(entry['position_ms'])
-            self.client.resume()
-        except GoLibrespotError as e:
+            self.engine.load(uri, position_ms=entry['position_ms'], skip_to_uri=skip_to_uri)
+        except SpotifyEngineError as e:
             # e.g. the saved episode is no longer part of the show
             logger.warning(f"Could not resume '{uri}', playing from the beginning: {e}")
             self.resume_store.remove(uri)
-            self.client.load(uri)
+            self.engine.load(uri)
 
     def play_single(self, song_url):
         """Play a Spotify track (or any other Spotify URI / share link)"""

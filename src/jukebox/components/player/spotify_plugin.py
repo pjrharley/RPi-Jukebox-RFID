@@ -18,7 +18,9 @@ import jukebox.plugs as plugs
 import jukebox.publishing as publishing
 
 from .backends.spotify import SpotifyBackend
+from .backends.spotify.engine import SpotifyEngine
 from .backends.spotify.go_librespot_client import GoLibrespotClient
+from .backends.spotify.go_librespot_engine import GoLibrespotEngine
 from .backends.spotify.resume import ResumeStore
 from .backends.spotify.web_api import SpotifyWebApi
 from .coordinator import PlayerCoordinator
@@ -167,15 +169,33 @@ def register_spotify_backend(player_ctrl: PlayerCoordinator, plugin_module_name:
         return None
 
 
-def _register_spotify_backend(player_ctrl: PlayerCoordinator, plugin_module_name: str) -> SpotifyBackend:
-    client = GoLibrespotClient(
+def create_go_librespot_engine() -> GoLibrespotEngine:
+    return GoLibrespotEngine(GoLibrespotClient(
         host=cfg.setndefault('spotify', 'go_librespot', 'host', value='localhost'),
         port=cfg.setndefault('spotify', 'go_librespot', 'port', value=3678),
-    )
+    ))
+
+
+#: Playback engines selectable with ``spotify.engine``
+ENGINES = {
+    'go_librespot': create_go_librespot_engine,
+}
+
+
+def create_engine() -> SpotifyEngine:
+    """Create the playback engine selected by ``spotify.engine`` (default: go-librespot)."""
+    name = cfg.getn('spotify', 'engine', default='go_librespot')
+    if name not in ENGINES:
+        raise ValueError(f"Unknown Spotify engine '{name}', expected one of: {', '.join(ENGINES)}")
+    return ENGINES[name]()
+
+
+def _register_spotify_backend(player_ctrl: PlayerCoordinator, plugin_module_name: str) -> SpotifyBackend:
+    engine = create_engine()
     web_api = create_web_api()
     resume_file = resolve_path(cfg.setndefault('spotify', 'resume_file',
                                                value='../../shared/settings/spotify_resume.json'))
-    backend = SpotifyBackend(client, web_api,
+    backend = SpotifyBackend(engine, web_api,
                              poll_interval=cfg.setndefault('spotify', 'status_poll_interval', value=0.25),
                              resume_store=ResumeStore(resume_file))
     backend.on_external_playback = lambda: player_ctrl.select_backend('spotify')
@@ -185,5 +205,5 @@ def _register_spotify_backend(player_ctrl: PlayerCoordinator, plugin_module_name
     account = SpotifyAccount(backend, web_api)
     plugs.register(account, name='spotify', package=plugs.loaded_as(plugin_module_name))
     account._publish_auth_status()
-    logger.info("Registered Spotify player backend")
+    logger.info(f"Registered Spotify player backend ({engine.player_type()})")
     return backend
