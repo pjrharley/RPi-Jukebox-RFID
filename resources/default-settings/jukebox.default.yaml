@@ -100,14 +100,21 @@ playermpd:
   # Must be one of: 'none', 'next', 'rewind':
   stopped_next_action: next
 spotify:
-  # Register the Spotify player backend (go-librespot). Requires a Spotify Premium account.
-  # Set up go-librespot and enable this with: installation/components/setup_spotify.sh
+  # Register the Spotify player backend. Requires a Spotify Premium account.
+  # Set up the playback engine and enable this with: installation/components/setup_spotify.sh
   enable: false
+  # Playback engine: 'soloist' (Spotify's official Spotify Soloist) or 'go_librespot'
+  engine: go_librespot
+  soloist:
+    # Address and port of the local Soloist WebSocket API (Soloist's --ws). Keep it on loopback:
+    # the API has no authentication.
+    host: 127.0.0.1
+    port: 9090
   go_librespot:
     # Host and port of the local go-librespot REST API
     host: localhost
     port: 3678
-  # Interval in seconds for polling go-librespot for the player status
+  # Interval in seconds for polling the playback engine for the player status
   status_poll_interval: 0.25
   # Where podcasts and audiobooks remember the episode and position they stopped at
   resume_file: ../../shared/settings/spotify_resume.json

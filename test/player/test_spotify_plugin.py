@@ -76,6 +76,16 @@ def test_go_librespot_is_the_default_engine(config):
     assert engine.client.base_url == 'http://localhost:3678'
 
 
+def test_soloist_engine_is_selectable(config):
+    config.setn('spotify', 'engine', value='soloist')
+    config.setn('spotify', 'soloist', value={'port': 9191})
+
+    engine = spotify_plugin.create_engine()
+
+    assert engine.player_type() == 'soloist'
+    assert engine.client.url == 'ws://127.0.0.1:9191'
+
+
 def test_unknown_engine_disables_backend(registered, config):
     config.setn('spotify', 'engine', value='nope')
     coordinator = PlayerCoordinator()

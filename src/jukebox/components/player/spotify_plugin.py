@@ -21,6 +21,8 @@ from .backends.spotify import SpotifyBackend
 from .backends.spotify.engine import SpotifyEngine
 from .backends.spotify.go_librespot_client import GoLibrespotClient
 from .backends.spotify.go_librespot_engine import GoLibrespotEngine
+from .backends.spotify.soloist_client import SoloistClient
+from .backends.spotify.soloist_engine import SoloistEngine
 from .backends.spotify.resume import ResumeStore
 from .backends.spotify.web_api import SpotifyWebApi
 from .coordinator import PlayerCoordinator
@@ -176,9 +178,17 @@ def create_go_librespot_engine() -> GoLibrespotEngine:
     ))
 
 
+def create_soloist_engine() -> SoloistEngine:
+    return SoloistEngine(SoloistClient(
+        host=cfg.setndefault('spotify', 'soloist', 'host', value='127.0.0.1'),
+        port=cfg.setndefault('spotify', 'soloist', 'port', value=9090),
+    ))
+
+
 #: Playback engines selectable with ``spotify.engine``
 ENGINES = {
     'go_librespot': create_go_librespot_engine,
+    'soloist': create_soloist_engine,
 }
 
 
