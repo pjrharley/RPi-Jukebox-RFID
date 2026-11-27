@@ -324,3 +324,45 @@ def test_backend_publishes_soloist_status_and_detects_connect_playback(monkeypat
     assert (status['state'], status['title'], status['artist'], status['provider']) == (
         'play', 'Heaven on High', 'Periphery', 'spotify')
     assert backend.get_player_type_and_version() == 'soloist'
+
+
+def test_session_reports_pairing():
+    assert make_engine().session() == {'paired': True, 'device_name': 'Test Speaker'}
+    assert make_engine({'logged_in': False, 'device_name': 'Test Speaker'}).session()['paired'] is False
+    assert make_engine(connected=False).session() == {'paired': False, 'device_name': None}
+
+
+def test_backend_announces_pairing_changes(monkeypatch):
+    monkeypatch.setattr(publishing, 'get_publisher', Mock(return_value=Mock()))
+    engine = make_engine({'logged_in': False, 'device_name': 'Test Speaker'})
+    backend = SpotifyBackend(engine)
+    backend.on_session_change = Mock()
+
+    backend._status_poll()
+    assert backend.session() == {'connected': True, 'paired': False, 'device_name': 'Test Speaker'}
+    assert backend.on_session_change.call_count == 1
+
+    backend._status_poll()
+    assert backend.on_session_change.call_count == 1
+
+    # Someone picks the box in the Spotify app for the first time
+    engine.client.state['logged_in'] = True
+    backend._status_poll()
+    assert backend.session()['paired'] is True
+    assert backend.on_session_change.call_count == 2
+
+    # Soloist stops
+    engine.client.connected = False
+    backend._status_poll()
+    assert backend.session() == {'connected': False, 'paired': False, 'device_name': None}
+    assert backend.on_session_change.call_count == 3
+
+
+def test_failing_session_callback_does_not_break_the_poll(monkeypatch):
+    monkeypatch.setattr(publishing, 'get_publisher', Mock(return_value=Mock()))
+    backend = SpotifyBackend(make_engine())
+    backend.on_session_change = Mock(side_effect=RuntimeError('publisher down'))
+
+    backend._status_poll()
+
+    assert backend.playerstatus()['state'] == 'play'

@@ -84,6 +84,7 @@ async function mockBackend(
     failRpc = false,
     rpcGate,
     showCovers = false,
+    soloist = false,
     spotify = false,
     streamingLibrary = false,
     timerEvents = {},
@@ -206,12 +207,37 @@ async function mockBackend(
     if (key === 'list_backends') {
       result = ['mpd', ...(spotify ? ['spotify'] : [])];
     }
-    if (key === 'auth_status' || key === 'set_client_id') {
+    const soloistStatus = apiKeyConfigured => ({
+      engine: 'soloist',
+      engine_connected: true,
+      paired: false,
+      device_name: 'Phoniebox',
+      client_id_configured: false,
+      web_api_connected: false,
+      api_key_configured: apiKeyConfigured,
+      update: {
+        last_download: '2026-11-27T18:05:00+00:00',
+        next_update: '2026-12-27T18:05:00+00:00',
+        version: 'soloist 1.4.0.23 build 1795802503 (20261127) (gcedbef4d51) (linux/arm)',
+      },
+    });
+    if ((key === 'auth_status' || key === 'set_client_id') && soloist) {
+      result = soloistStatus(false);
+    } else if (key === 'auth_status' || key === 'set_client_id') {
       result = {
+        engine: 'go_librespot',
+        engine_connected: true,
+        paired: null,
+        device_name: null,
         client_id_configured: key === 'set_client_id',
-        go_librespot_connected: true,
         web_api_connected: false,
       };
+    }
+    if (key === 'set_soloist_api_key') {
+      result = { status: soloistStatus(true), restarted: true, error: null };
+    }
+    if (key === 'update_soloist') {
+      result = { started: true, error: null };
     }
     if (key === 'search' && payload.plugin === 'spotify') {
       result = [
@@ -861,6 +887,35 @@ test('Spotify settings store the client id', async ({ page }) => {
   expect(
     rpcCalls.find(call => call.method === 'set_client_id')?.kwargs,
   ).toEqual({ client_id: 'my-client-id' });
+  expect(consoleErrors).toEqual([]);
+});
+
+test('Soloist settings guide pairing, store the API key and start an update', async ({ page }) => {
+  const consoleErrors = collectConsoleErrors(page);
+  const { rpcCalls } = await mockBackend(page, { soloist: true, spotify: true });
+  await page.goto('/#/settings');
+
+  await expect(page.getByText('Spotify Soloist: connected')).toBeVisible();
+  await expect(page.getByText('Spotify account: not paired')).toBeVisible();
+  await expect(page.getByText(/pick “Phoniebox”/)).toBeVisible();
+  await expect(page.getByText('Version 1.4.0.23')).toBeVisible();
+  await expect(page.getByText('Downloaded on Nov 27, 2026')).toBeVisible();
+
+  const apiKey = page.getByLabel('API key', { exact: true });
+  await expect(apiKey).toHaveAttribute('type', 'password');
+  await apiKey.fill(' spak_secret ');
+  await page.getByRole('button', { name: 'Save API key' }).click();
+
+  await expect(page.getByText('API key saved. Soloist restarted.')).toBeVisible();
+  await expect(apiKey).toHaveValue('');
+  await expect(page.getByText('An API key is saved. Enter a new one to replace it.')).toBeVisible();
+  expect(
+    rpcCalls.find(call => call.method === 'set_soloist_api_key')?.kwargs,
+  ).toEqual({ api_key: 'spak_secret' });
+
+  await page.getByRole('button', { name: 'Update now' }).click();
+  await expect(page.getByText(/Downloading a fresh Soloist build/)).toBeVisible();
+  expect(rpcCalls.some(call => call.method === 'update_soloist')).toBe(true);
   expect(consoleErrors).toEqual([]);
 });
 

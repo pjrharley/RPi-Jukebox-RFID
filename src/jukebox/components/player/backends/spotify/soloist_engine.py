@@ -118,7 +118,13 @@ class SoloistEngine(SpotifyEngine):
     @property
     def paired(self) -> bool:
         """True if Soloist is connected and signed in to a Spotify account."""
-        return self.client.connected and bool(self.client.snapshot().get('logged_in'))
+        return self.session()['paired']
+
+    def session(self) -> dict:
+        if not self.client.connected:
+            return {'paired': False, 'device_name': None}
+        raw = self.client.snapshot()
+        return {'paired': bool(raw.get('logged_in')), 'device_name': raw.get('device_name')}
 
     def status(self) -> Optional[EngineState]:
         return parse_state(self._raw())

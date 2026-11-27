@@ -405,12 +405,44 @@
     },
     "spotify": {
       "title": "Spotify",
-      "subheader": "Die Wiedergabe läuft über go-librespot. Verbinde die Spotify Web API, um deine Playlists und Alben zu durchsuchen.",
+      "subheader": "Die Wiedergabe läuft über {{engine}}. Verbinde die Spotify Web API, um deine Playlists und Alben zu durchsuchen.",
       "status": {
-        "go-librespot": "go-librespot",
         "web-api": "Spotify Web API",
         "connected": "verbunden",
-        "disconnected": "nicht verbunden"
+        "disconnected": "nicht verbunden",
+        "engine": {
+          "soloist": "Spotify Soloist",
+          "go-librespot": "go-librespot"
+        },
+        "account": "Spotify-Konto",
+        "paired": "gekoppelt",
+        "not-paired": "nicht gekoppelt"
+      },
+      "soloist": {
+        "not-running": "Soloist läuft nicht. Prüfe, ob unten ein API-Schlüssel gespeichert ist; falls ja, hilft der Abschnitt zur Fehlerbehebung in der Spotify-Dokumentation.",
+        "pair-instructions": "Um die Box mit deinem Konto zu koppeln, öffne Spotify auf einem Handy oder Computer im selben WLAN, tippe auf das Geräte-Symbol und wähle „{{device}}“. Das ist nur einmal nötig.",
+        "api-key": {
+          "title": "Soloist-API-Schlüssel",
+          "description": "Soloist braucht einen API-Schlüssel, den du mit deinem Spotify-Premium-Konto erstellst. Er ist nicht die Client-ID der Web-API-App weiter unten. Erstelle ihn unter",
+          "label": "API-Schlüssel",
+          "configured": "Ein API-Schlüssel ist gespeichert. Gib einen neuen ein, um ihn zu ersetzen.",
+          "missing": "Noch kein API-Schlüssel gespeichert. Ohne ihn kann Soloist nicht starten.",
+          "save": "API-Schlüssel speichern",
+          "save-success": "API-Schlüssel gespeichert. Soloist wurde neu gestartet.",
+          "restart-error": "API-Schlüssel gespeichert, aber Soloist konnte nicht neu gestartet werden: {{error}}",
+          "invalid": "Das sieht nicht wie ein Soloist-API-Schlüssel aus. Kopiere ihn erneut von der Spotify-Seite."
+        },
+        "update": {
+          "title": "Updates",
+          "version": "Version {{version}}",
+          "last-download": "Heruntergeladen am {{date}}",
+          "never": "Noch kein Download erfasst.",
+          "next-update": "Nächstes Update am {{date}}. Spotify-Versionen laufen nach 90 Tagen ab, daher lädt die Box regelmäßig eine neue herunter.",
+          "error": "Das letzte Update ist fehlgeschlagen: {{error}}",
+          "button": "Jetzt aktualisieren",
+          "started": "Eine neue Soloist-Version wird heruntergeladen. Spotify ist kurz nicht verfügbar, während Soloist neu startet.",
+          "start-error": "Das Update konnte nicht gestartet werden: {{error}}"
+        }
       },
       "client-id": {
         "title": "Spotify-App",

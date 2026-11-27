@@ -1,13 +1,14 @@
 """Optional Spotify backend registration for the player plugin.
 
 When ``spotify.enable`` is set, the Spotify backend is registered with the player
-coordinator as ``spotify``. Spotify account functions that are not part of the
-player contract (Web API authorization and catalog search) are registered as the
-plugin ``player.spotify``.
+coordinator as ``spotify``, playing through the engine selected by ``spotify.engine``.
+Spotify account functions that are not part of the player contract (engine and Web API
+setup, catalog search) are registered as the plugin ``player.spotify``.
 
 ## Publishes
 
-* spotify.auth_status
+* spotify.auth_status: on registration, on setup changes and whenever the engine
+  connects, disconnects, or is paired with or unpaired from a Spotify account
 """
 
 import logging
@@ -17,7 +18,7 @@ import jukebox.cfghandler
 import jukebox.plugs as plugs
 import jukebox.publishing as publishing
 
-from .backends.spotify import SpotifyBackend
+from .backends.spotify import SpotifyBackend, soloist_service
 from .backends.spotify.engine import SpotifyEngine
 from .backends.spotify.go_librespot_client import GoLibrespotClient
 from .backends.spotify.go_librespot_engine import GoLibrespotEngine
@@ -108,24 +109,100 @@ def create_web_api() -> SpotifyWebApi:
     return SpotifyWebApi(client_id=read_client_id(), redirect_port=redirect_port, cache_path=cache_path)
 
 
+def engine_name() -> str:
+    return cfg.getn('spotify', 'engine', default='go_librespot')
+
+
+def soloist_api_key_file() -> str:
+    return resolve_path(cfg.setndefault('spotify', 'soloist', 'api_key_file',
+                                        value='../../shared/settings/soloist.env'))
+
+
+def soloist_update_status_file() -> str:
+    return resolve_path(cfg.setndefault('spotify', 'soloist', 'update_status_file',
+                                        value='../../shared/soloist/status.json'))
+
+
+def soloist_service_unit() -> str:
+    return cfg.setndefault('spotify', 'soloist', 'service', value='soloist.service')
+
+
+def soloist_update_unit() -> str:
+    return cfg.setndefault('spotify', 'soloist', 'update_now_service', value='soloist-update-now.service')
+
+
 class SpotifyAccount:
     """Spotify account functions beside the player contract (``player.spotify``)."""
 
-    def __init__(self, backend: SpotifyBackend, web_api: SpotifyWebApi):
+    def __init__(self, backend: SpotifyBackend, web_api: SpotifyWebApi, engine: str = 'go_librespot'):
         self.backend = backend
         self.web_api = web_api
+        self.engine = engine
 
     def _publish_auth_status(self):
         publishing.get_publisher().send('spotify.auth_status', self.auth_status())
 
     @plugs.tag
     def auth_status(self) -> dict:
-        """Return Web API authorization and go-librespot connection state"""
-        return {
+        """Return the playback engine and Web API setup state.
+
+        * ``engine``: ``soloist`` or ``go_librespot``
+        * ``engine_connected``: the Jukebox reaches the engine
+        * ``paired``: the engine is signed in to a Spotify account (None if the engine cannot tell)
+        * ``device_name``: Spotify Connect name of the box, if the engine reports it
+        * ``client_id_configured``, ``web_api_connected``: Web API setup
+        * Soloist only: ``api_key_configured`` and ``update`` (see :mod:`soloist_service`)
+
+        Secrets such as the Soloist API key are never part of the result.
+        """
+        session = self.backend.session()
+        status = {
+            'engine': self.engine,
+            'engine_connected': self.backend.connected,
+            'paired': session.get('paired'),
+            'device_name': session.get('device_name'),
             'client_id_configured': bool(self.web_api.client_id),
             'web_api_connected': self.web_api.is_connected(),
-            'go_librespot_connected': self.backend.connected,
         }
+        if self.engine == 'soloist':
+            status['api_key_configured'] = soloist_service.api_key_configured(soloist_api_key_file())
+            status['update'] = soloist_service.read_update_status(soloist_update_status_file())
+        return status
+
+    @plugs.tag
+    def set_soloist_api_key(self, api_key: str) -> dict:
+        """Store the Soloist API key (empty to remove it) and restart Soloist to use it.
+
+        :return: ``{'status': auth_status, 'restarted': bool, 'error': message or None}``.
+            The key is saved even if Soloist cannot be restarted.
+        :raises ValueError: if the key cannot be a Soloist API key
+        """
+        soloist_service.write_api_key(soloist_api_key_file(), api_key)
+        restarted, error = False, None
+        if self.engine == 'soloist':
+            try:
+                soloist_service.restart_service(soloist_service_unit())
+                restarted = True
+            except RuntimeError as e:
+                logger.error(f"Could not restart Soloist with the new API key: {e}")
+                error = str(e)
+        self._publish_auth_status()
+        return {'status': self.auth_status(), 'restarted': restarted, 'error': error}
+
+    @plugs.tag
+    def update_soloist(self) -> dict:
+        """Download a fresh Soloist build now and restart Soloist with it.
+
+        Runs in the background; progress appears in ``auth_status()['update']``.
+
+        :return: ``{'started': bool, 'error': message or None}``
+        """
+        try:
+            soloist_service.start_update(soloist_update_unit())
+        except RuntimeError as e:
+            logger.error(f"Could not start the Soloist update: {e}")
+            return {'started': False, 'error': str(e)}
+        return {'started': True, 'error': None}
 
     @plugs.tag
     def set_client_id(self, client_id: str) -> dict:
@@ -194,7 +271,7 @@ ENGINES = {
 
 def create_engine() -> SpotifyEngine:
     """Create the playback engine selected by ``spotify.engine`` (default: go-librespot)."""
-    name = cfg.getn('spotify', 'engine', default='go_librespot')
+    name = engine_name()
     if name not in ENGINES:
         raise ValueError(f"Unknown Spotify engine '{name}', expected one of: {', '.join(ENGINES)}")
     return ENGINES[name]()
@@ -212,8 +289,9 @@ def _register_spotify_backend(player_ctrl: PlayerCoordinator, plugin_module_name
     player_ctrl.register_backend('spotify', backend)
     backend.start()
 
-    account = SpotifyAccount(backend, web_api)
+    account = SpotifyAccount(backend, web_api, engine=engine_name())
     plugs.register(account, name='spotify', package=plugs.loaded_as(plugin_module_name))
+    backend.on_session_change = account._publish_auth_status
     account._publish_auth_status()
     logger.info(f"Registered Spotify player backend ({engine.player_type()})")
     return backend

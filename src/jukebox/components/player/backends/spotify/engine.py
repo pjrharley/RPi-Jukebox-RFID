@@ -59,6 +59,14 @@ class SpotifyEngine:
     def close(self) -> None:
         """Stop background work started by :meth:`start`. Optional."""
 
+    def session(self) -> dict:
+        """Return ``{'paired': bool or None, 'device_name': str or None}`` without raising.
+
+        ``paired`` tells whether the engine is signed in to a Spotify account, None if the
+        engine cannot tell. Called on every status poll, so it must not block.
+        """
+        return {'paired': None, 'device_name': None}
+
     def status(self) -> Optional[EngineState]:
         """Return the playback state, or ``None`` while the engine has no Spotify session."""
         raise NotImplementedError

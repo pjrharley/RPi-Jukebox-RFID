@@ -97,6 +97,17 @@ const commands = {
     method: 'complete_auth',
     argKeys: ['code_or_url'],
   },
+  spotifySetSoloistApiKey: {
+    _package: 'player',
+    plugin: 'spotify',
+    method: 'set_soloist_api_key',
+    argKeys: ['api_key'],
+  },
+  spotifyUpdateSoloist: {
+    _package: 'player',
+    plugin: 'spotify',
+    method: 'update_soloist',
+  },
   spotifySearch: {
     _package: 'player',
     plugin: 'spotify',

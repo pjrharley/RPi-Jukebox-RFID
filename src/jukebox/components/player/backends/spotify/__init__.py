@@ -107,8 +107,13 @@ class SpotifyBackend:
         #: Called without arguments when Spotify Connect playback starts while the
         #: backend is inactive. The plugin sets this to select the backend.
         self.on_external_playback = None
+        #: Called without arguments when the engine connection or pairing changes.
+        #: The plugin sets this to publish the account status.
+        self.on_session_change = None
         self.last_played_uri = None
         self.connected = False
+        #: Engine connection and pairing, see :meth:`session`
+        self._session = self._read_session()
         self._active = False
         self._was_playing = False
         self._status = map_status(None)
@@ -161,6 +166,7 @@ class SpotifyBackend:
                 logger.warning(f"Lost connection to {self.engine.player_type()}: {e}")
             state = None
             self.connected = False
+        self._check_session()
 
         status = map_status(state)
         playing = status['state'] == 'play'
@@ -184,6 +190,33 @@ class SpotifyBackend:
                              daemon=True).start()
         elif self._active:
             publishing.get_publisher().send('playerstatus', status)
+
+    def _read_session(self) -> dict:
+        try:
+            session = dict(self.engine.session())
+        except Exception as e:
+            logger.debug(f"Could not read the Spotify engine session: {e}")
+            session = {'paired': None, 'device_name': None}
+        session['connected'] = self.connected
+        return session
+
+    def _check_session(self):
+        session = self._read_session()
+        if session == self._session:
+            return
+        self._session = session
+        if session.get('paired') is not None:
+            logger.info(f"Spotify engine {'connected' if session['connected'] else 'disconnected'}, "
+                        f"{'paired' if session['paired'] else 'not paired'}")
+        if self.on_session_change is not None:
+            try:
+                self.on_session_change()
+            except Exception as e:
+                logger.warning(f"Could not publish the Spotify session change: {e}")
+
+    def session(self) -> dict:
+        """Return the engine session: ``connected``, ``paired`` (None if unknown) and ``device_name``."""
+        return dict(self._session)
 
     def _select_for_external_playback(self):
         if not self._closing:

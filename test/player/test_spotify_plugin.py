@@ -156,13 +156,109 @@ def test_client_id_round_trip(config):
 
 def test_account_set_client_id_rebuilds_web_api(registered, config):
     web_api = Mock(client_id='new', is_connected=Mock(return_value=False))
-    account = spotify_plugin.SpotifyAccount(Mock(connected=True), web_api)
+    account = spotify_plugin.SpotifyAccount(go_librespot_backend(), web_api)
 
     status = account.set_client_id(' new ')
 
     web_api.set_client_id.assert_called_once_with('new')
     assert spotify_plugin.read_client_id() == 'new'
-    assert status == {'client_id_configured': True, 'web_api_connected': False, 'go_librespot_connected': True}
+    assert status == {
+        'engine': 'go_librespot', 'engine_connected': True, 'paired': None, 'device_name': None,
+        'client_id_configured': True, 'web_api_connected': False,
+    }
+
+
+def go_librespot_backend():
+    return Mock(connected=True, session=Mock(return_value={'connected': True, 'paired': None, 'device_name': None}))
+
+
+def soloist_account(config, tmp_path, paired=True):
+    config.setn('spotify', 'soloist', value={
+        'api_key_file': str(tmp_path / 'soloist.env'),
+        'update_status_file': str(tmp_path / 'status.json'),
+    })
+    backend = Mock(connected=True, session=Mock(return_value={
+        'connected': True, 'paired': paired, 'device_name': 'Phoniebox'}))
+    web_api = Mock(client_id=None, is_connected=Mock(return_value=False))
+    return spotify_plugin.SpotifyAccount(backend, web_api, engine='soloist')
+
+
+def test_soloist_auth_status_reports_pairing_key_and_updates(registered, config, tmp_path):
+    account = soloist_account(config, tmp_path, paired=False)
+    (tmp_path / 'status.json').write_text('{"last_download": "2026-11-27T18:05:00+00:00", "error": null, "x": 1}')
+
+    assert account.auth_status() == {
+        'engine': 'soloist', 'engine_connected': True, 'paired': False, 'device_name': 'Phoniebox',
+        'client_id_configured': False, 'web_api_connected': False,
+        'api_key_configured': False,
+        'update': {'last_download': '2026-11-27T18:05:00+00:00'},
+    }
+
+
+def test_set_soloist_api_key_restarts_soloist(registered, config, tmp_path, monkeypatch):
+    restart = Mock()
+    monkeypatch.setattr(spotify_plugin.soloist_service, 'restart_service', restart)
+    account = soloist_account(config, tmp_path)
+
+    result = account.set_soloist_api_key(' spak_abc123XYZ ')
+
+    restart.assert_called_once_with('soloist.service')
+    assert (result['restarted'], result['error']) == (True, None)
+    assert result['status']['api_key_configured'] is True
+    assert 'spak_abc123XYZ' not in repr(result)
+    registered_publisher = spotify_plugin.publishing.get_publisher()
+    registered_publisher.send.assert_called()
+
+
+def test_set_soloist_api_key_keeps_key_when_restart_fails(registered, config, tmp_path, monkeypatch):
+    monkeypatch.setattr(spotify_plugin.soloist_service, 'restart_service',
+                        Mock(side_effect=RuntimeError('Unit soloist.service not found.')))
+    account = soloist_account(config, tmp_path)
+
+    result = account.set_soloist_api_key('spak_abc123XYZ')
+
+    assert result['restarted'] is False
+    assert 'not found' in result['error']
+    assert result['status']['api_key_configured'] is True
+
+
+def test_set_soloist_api_key_does_not_restart_for_go_librespot(registered, config, tmp_path, monkeypatch):
+    restart = Mock()
+    monkeypatch.setattr(spotify_plugin.soloist_service, 'restart_service', restart)
+    config.setn('spotify', 'soloist', value={'api_key_file': str(tmp_path / 'soloist.env')})
+    account = spotify_plugin.SpotifyAccount(go_librespot_backend(), Mock(client_id=None))
+
+    assert account.set_soloist_api_key('spak_abc123XYZ')['restarted'] is False
+    restart.assert_not_called()
+
+
+def test_invalid_soloist_api_key_is_rejected(registered, config, tmp_path):
+    account = soloist_account(config, tmp_path)
+
+    with pytest.raises(ValueError, match='Soloist API key'):
+        account.set_soloist_api_key('spak_abc\nEVIL=1')
+    assert not (tmp_path / 'soloist.env').exists()
+
+
+def test_update_soloist_starts_update_service(registered, config, tmp_path, monkeypatch):
+    start = Mock()
+    monkeypatch.setattr(spotify_plugin.soloist_service, 'start_update', start)
+    account = soloist_account(config, tmp_path)
+
+    assert account.update_soloist() == {'started': True, 'error': None}
+    start.assert_called_once_with('soloist-update-now.service')
+
+    start.side_effect = RuntimeError('no such unit')
+    assert account.update_soloist() == {'started': False, 'error': 'no such unit'}
+
+
+def test_session_changes_publish_auth_status(registered):
+    coordinator = PlayerCoordinator()
+    coordinator.register_backend('mpd', mpd_backend())
+    backend = spotify_plugin.register_spotify_backend(coordinator, 'components.player.plugin')
+    account, = registered.call_args.args
+
+    assert backend.on_session_change == account._publish_auth_status
 
 
 def test_play_spotify_cards_are_migrated(tmp_path):

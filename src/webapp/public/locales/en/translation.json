@@ -407,12 +407,44 @@
     },
     "spotify": {
       "title": "Spotify",
-      "subheader": "Playback runs on go-librespot. Connect the Spotify Web API to browse your playlists and albums and to search.",
+      "subheader": "Playback runs on {{engine}}. Connect the Spotify Web API to browse your playlists and albums and to search.",
       "status": {
-        "go-librespot": "go-librespot",
         "web-api": "Spotify Web API",
         "connected": "connected",
-        "disconnected": "not connected"
+        "disconnected": "not connected",
+        "engine": {
+          "soloist": "Spotify Soloist",
+          "go-librespot": "go-librespot"
+        },
+        "account": "Spotify account",
+        "paired": "paired",
+        "not-paired": "not paired"
+      },
+      "soloist": {
+        "not-running": "Soloist is not running. Check that an API key is saved below; if it is, see the troubleshooting section of the Spotify docs.",
+        "pair-instructions": "To pair the box with your account, open Spotify on a phone or computer on the same Wi-Fi, tap the devices icon and pick “{{device}}”. You only need to do this once.",
+        "api-key": {
+          "title": "Soloist API key",
+          "description": "Soloist needs an API key, created with your Spotify Premium account. It is not the Client ID of the Web API app below. Create one at",
+          "label": "API key",
+          "configured": "An API key is saved. Enter a new one to replace it.",
+          "missing": "No API key saved yet. Soloist cannot start without one.",
+          "save": "Save API key",
+          "save-success": "API key saved. Soloist restarted.",
+          "restart-error": "API key saved, but Soloist could not be restarted: {{error}}",
+          "invalid": "This does not look like a Soloist API key. Copy it again from the Spotify page."
+        },
+        "update": {
+          "title": "Updates",
+          "version": "Version {{version}}",
+          "last-download": "Downloaded on {{date}}",
+          "never": "No download recorded yet.",
+          "next-update": "Next update on {{date}}. Spotify builds expire after 90 days, so the box downloads a fresh one regularly.",
+          "error": "The last update failed: {{error}}",
+          "button": "Update now",
+          "started": "Downloading a fresh Soloist build. Spotify is unavailable for a moment while Soloist restarts.",
+          "start-error": "The update could not be started: {{error}}"
+        }
       },
       "client-id": {
         "title": "Spotify app",

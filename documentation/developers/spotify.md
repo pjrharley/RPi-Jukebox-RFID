@@ -92,10 +92,18 @@ completes after the coordinator switched away from a playing Spotify backend doe
 
 ## Spotify Account Plugin
 
-Web API authorization and catalog search are not part of the player contract. They are registered
+Engine and Web API setup and catalog search are not part of the player contract. They are registered
 as the plugin `player.spotify`:
 
-* `auth_status()`, `set_client_id(client_id)`, `start_auth()`, `complete_auth(code_or_url)`
+* `auth_status()`: the engine (`soloist` or `go_librespot`), whether the Jukebox reaches it
+  (`engine_connected`), whether it is signed in to a Spotify account (`paired`, `None` if the engine
+  cannot tell), its Spotify Connect `device_name`, and the Web API setup. With Soloist it adds
+  `api_key_configured` and the updater's `update` status. Secrets are never returned.
+* `set_soloist_api_key(api_key)`: stores the Soloist API key in `shared/settings/soloist.env`
+  (mode 600, empty removes it) and restarts `soloist.service`. Returns the new status,
+  whether Soloist restarted and any error.
+* `update_soloist()`: starts `soloist-update-now.service`, which downloads a fresh build
+* `set_client_id(client_id)`, `start_auth()`, `complete_auth(code_or_url)`: Web API authorization
 * `search(query, types, limit)`: catalog search. The Web App card editor turns results into
   `play_album`/`play_single` card actions with `provider='spotify'`. The library search of the
   Spotify source shows them as songs, albums and playlists next to the matching saved items.
@@ -106,12 +114,13 @@ The Web App shows the Spotify settings and the card editor search only if
 ## Pub/Sub Topics
 
 * `playerstatus`: shared player status, published while Spotify is the active backend
-* `spotify.auth_status`: Web API authorization and go-librespot connection state
+* `spotify.auth_status`: the `auth_status()` result, published on registration, on setup changes and
+  whenever the engine connects, disconnects or is paired with an account
 
 ## Configuration
 
-Non-secret settings live in the `spotify:` block of `jukebox.yaml` (enable flag, go-librespot
-host/port, poll interval, resume file, Web API redirect port and token cache file). The Web API client id is
+Non-secret settings live in the `spotify:` block of `jukebox.yaml` (enable flag, engine, Soloist and
+go-librespot addresses, Soloist service units and file locations, poll interval, resume file, Web API redirect port and token cache file). The Web API client id is
 kept in `shared/settings/spotify.yaml`, loaded through its own `cfghandler` handler like the card
 database. PKCE needs no client secret. The token cache is
 `shared/settings/spotify-token.json`.
