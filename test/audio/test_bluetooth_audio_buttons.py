@@ -7,19 +7,16 @@ import pytest
 
 import jukebox.plugs as plugin
 
-sys.modules.setdefault('jukebox.publishing', MagicMock())
-
 
 def dummy_decorator(function):
     return function
 
 
-plugin.register = dummy_decorator
-plugin.initialize = dummy_decorator
-plugin.atexit = dummy_decorator
-
 sys.modules.setdefault('evdev', MagicMock())
-from components.controls import bluetooth_audio_buttons  # noqa: E402
+# Import the module under test with the plugin decorators disabled, so it does not register
+# itself. They are restored afterwards, so later tests see the real ones.
+with patch.multiple(plugin, register=dummy_decorator, initialize=dummy_decorator, atexit=dummy_decorator):
+    from components.controls import bluetooth_audio_buttons
 
 
 @patch.object(bluetooth_audio_buttons, 'activate')

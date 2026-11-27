@@ -1,24 +1,20 @@
-import sys
 from types import SimpleNamespace
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 import pytest
 
 import jukebox.plugs as plugin
-
-sys.modules.setdefault('jukebox.publishing', MagicMock())
 
 
 def dummy_decorator(function):
     return function
 
 
-plugin.initialize = dummy_decorator
-plugin.finalize = dummy_decorator
-plugin.atexit = dummy_decorator
-plugin.tag = dummy_decorator
-
-import components.volume as volume  # noqa: E402
+# Import the module under test with the plugin decorators disabled, so it does not register
+# itself. They are restored afterwards, so later tests see the real ones.
+with patch.multiple(plugin, initialize=dummy_decorator, finalize=dummy_decorator, atexit=dummy_decorator,
+                    tag=dummy_decorator):
+    import components.volume as volume
 
 
 @pytest.fixture
