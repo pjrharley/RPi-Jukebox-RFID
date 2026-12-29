@@ -27,8 +27,10 @@ from . import uri_utils
 
 logger = logging.getLogger('jb.spotify.webapi')
 
-#: OAuth scopes: read access to the user's playlists and library (albums, songs, podcasts, audiobooks)
-SCOPE = 'playlist-read-private playlist-read-collaborative user-library-read'
+#: OAuth scopes: read access to the user's playlists and library (albums, songs, podcasts, audiobooks).
+#: ``user-read-private`` lets requests use ``market='from_token'`` (search, shows, episodes):
+#: without it Spotify answers them with 403 "Insufficient client scope".
+SCOPE = 'playlist-read-private playlist-read-collaborative user-library-read user-read-private'
 
 #: Spotify caps the search 'limit' at 10 for Development Mode apps
 MAX_SEARCH_LIMIT = 10
