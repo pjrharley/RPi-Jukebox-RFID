@@ -1,6 +1,8 @@
 from contextlib import nullcontext
 from types import SimpleNamespace
-from unittest.mock import Mock, sentinel
+from unittest.mock import MagicMock, Mock, sentinel
+
+import pytest
 
 import jukebox.publishing as publishing
 
@@ -95,3 +97,38 @@ def test_seek_relative_sends_signed_offset():
     backend.seek_relative('5')
 
     assert [c.args for c in backend.mpd_client.seekcur.call_args_list] == [('-10.0',), ('+5.0',)]
+
+
+def loaded_player(state='pause', action=True):
+    player = mpd_backend()
+    player.mpd_lock = MagicMock()
+    player.mpd_client = Mock()
+    player.mpd_retry_with_mutex = Mock()
+    player.second_swipe_action = Mock() if action else None
+    player.last_played_content = None
+    player.mpd_status = {'state': state}
+    return player
+
+
+def test_second_swipe_of_the_album_still_loaded():
+    player = loaded_player()
+    player.play_album('Band', 'Album')
+
+    assert player.is_second_swipe_of(('album', 'Band', 'Album')) is True
+    assert player.is_second_swipe_of(('album', 'Band', 'Other')) is False
+
+
+def test_second_swipe_of_a_song():
+    player = loaded_player('play')
+    player.play_single('Songs/song.mp3')
+
+    assert player.is_second_swipe_of('Songs/song.mp3') is True
+    assert player.is_second_swipe_of(('album', 'Band', 'Album')) is False
+
+
+@pytest.mark.parametrize(('state', 'action'), [('stop', True), ('pause', False)])
+def test_no_second_swipe_when_stopped_or_without_an_action(state, action):
+    player = loaded_player(state, action)
+    player.play_single('Songs/song.mp3')
+
+    assert player.is_second_swipe_of('Songs/song.mp3') is False

@@ -292,7 +292,7 @@ activity.
 ### Swiping a card again resumes it
 
 Taking a Spotify card off the reader pauses it. Putting the same card back on continues where it
-paused, like local folder cards. More precisely, swiping the same card again runs the box's
+paused, like local album, song and folder cards. More precisely, swiping the same card again runs the box's
 second-swipe action, `playermpd.second_swipe_action` in `shared/settings/jukebox.yaml`. The
 default, `toggle`, resumes paused content and pauses playing content. Set it to `none` to start
 cards over every time.

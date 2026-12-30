@@ -399,7 +399,7 @@ def test_existing_rpc_aliases_still_target_player_ctrl():
         # Cards resume their content when swiped again
         'play_album': 'play_album_card',
         'play_single': 'play_single_card',
-        'play_folder': 'play_folder',
+        'play_folder': 'play_folder_card',
         'play': 'play',
         'pause': 'pause',
         'next_song': 'next',
@@ -447,10 +447,8 @@ def test_swiping_the_same_card_again_runs_the_second_swipe_action():
     spotify.play_album.assert_called_once_with('Band', 'Album', 'spotify:album:A')
     spotify.is_second_swipe_of.assert_called_once_with('spotify:album:A')
     spotify.play_second_swipe.assert_called_once_with()
-    assert [c.args for c in callbacks.run_callbacks.call_args_list] == [
-        ('spotify:album:A', PlayCardState.firstSwipe),
-        ('spotify:album:A', PlayCardState.secondSwipe),
-    ]
+    # Play card callbacks (e.g. folder synchronisation) are for folders only
+    callbacks.run_callbacks.assert_not_called()
 
 
 def test_another_card_in_between_starts_the_content_over():
@@ -474,6 +472,29 @@ def test_content_no_longer_loaded_starts_over():
 
     assert spotify.play_single.call_count == 2
     spotify.play_second_swipe.assert_not_called()
+
+
+def test_local_cards_pass_their_content_to_the_second_swipe_check():
+    coordinator, mpd, _, callbacks = card_backends()
+    mpd.is_second_swipe_of = Mock(return_value=True)
+    mpd.play_second_swipe = Mock()
+
+    coordinator.play_album_card('Band', 'Album')
+    coordinator.play_album_card('Band', 'Album')
+    coordinator.play_folder_card('Songs/Rhymes')
+    coordinator.play_folder_card('Songs/Rhymes')
+    coordinator.play_single_card('song.mp3')
+    coordinator.play_single_card('song.mp3')
+
+    assert [c.args for c in mpd.is_second_swipe_of.call_args_list] == [
+        (('album', 'Band', 'Album'),), (('folder', 'Songs/Rhymes'),), ('song.mp3',)]
+    assert mpd.play_second_swipe.call_count == 3
+    mpd.play_album.assert_called_once_with('Band', 'Album')
+    mpd.play_folder.assert_called_once_with('Songs/Rhymes', False)
+    assert [c.args for c in callbacks.run_callbacks.call_args_list] == [
+        ('Songs/Rhymes', PlayCardState.firstSwipe),
+        ('Songs/Rhymes', PlayCardState.secondSwipe),
+    ]
 
 
 def test_backends_without_second_swipe_always_play_cards():

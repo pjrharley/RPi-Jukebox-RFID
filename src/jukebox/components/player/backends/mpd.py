@@ -153,6 +153,8 @@ class PlayerMPD:
                                          'replay_if_stopped': self.replay_if_stopped}
         self.second_swipe_action = None
         self.decode_2nd_swipe_option()
+        #: What play_album, play_single or play_folder loaded last, see :meth:`is_second_swipe_of`
+        self.last_played_content = None
 
         self.end_of_playlist_next_action = utils.get_config_action(cfg,
                                                                    'playermpd',
@@ -540,6 +542,7 @@ class PlayerMPD:
         with self.mpd_lock:
             self.mpd_client.clear()
             self.mpd_client.addid(song_url)
+            self.last_played_content = song_url
             self.mpd_client.play()
 
     @plugs.tag
@@ -558,6 +561,19 @@ class PlayerMPD:
                 self.second_swipe_action is not None
                 and self.music_player_status['player_status']['last_played_folder'] == folder
             )
+
+    def is_second_swipe_of(self, content) -> bool:
+        """Return whether a card for ``content`` should run the second-swipe action.
+
+        True if an action is configured and ``content`` is what was loaded last and is still
+        playing or paused. ``content`` is a song URL, ``('album', albumartist, album)`` or
+        ``('folder', folder)``, as the coordinator's card methods pass it.
+        """
+        return (
+            self.second_swipe_action is not None
+            and content == self.last_played_content
+            and self.mpd_status.get('state') in ('play', 'pause')
+        )
 
     def play_second_swipe(self):
         """Run the configured second-swipe action."""
@@ -626,6 +642,7 @@ class PlayerMPD:
                 logger.error(f"{e.__class__.__qualname__}: {e} at uri {uri}")
 
             self.music_player_status['player_status']['last_played_folder'] = folder
+            self.last_played_content = ('folder', folder)
 
             self.current_folder_status = self.music_player_status['audio_folder_status'].get(folder)
             if self.current_folder_status is None:
@@ -648,6 +665,7 @@ class PlayerMPD:
             logger.info(f"Play album: '{album}' by '{albumartist}")
             self.mpd_client.clear()
             self.mpd_retry_with_mutex(self.mpd_client.findadd, 'albumartist', albumartist, 'album', album)
+            self.last_played_content = ('album', albumartist, album)
             self.mpd_client.play()
 
     @plugs.tag

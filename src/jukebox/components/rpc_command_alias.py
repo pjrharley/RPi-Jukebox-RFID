@@ -32,10 +32,10 @@ cmd_alias_definitions = {
         'method': 'play_single_card'},
     'play_folder': {
         'title': 'Play a folder URL triggered by card swipe',
-        'note': "This function plays the content of a given folder URL",
+        'note': "This function plays the content of a given folder URL; swiping the card again resumes it",
         'package': 'player',
         'plugin': 'ctrl',
-        'method': 'play_folder'},
+        'method': 'play_folder_card'},
     'play': {
         'package': 'player',
         'plugin': 'ctrl',

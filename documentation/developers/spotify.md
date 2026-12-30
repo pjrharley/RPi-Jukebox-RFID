@@ -216,13 +216,14 @@ metadata lookups per URI for the lifetime of the process.
   are cached per URI for the lifetime of the process, so the first card list after a restart
   makes one request per Spotify card. Releasing the lock for read-only catalog calls would be a
   coordinator change.
-* Second swipes of Spotify cards: the `play_album` and `play_single` card aliases call
-  `player.ctrl.play_album_card` and `play_single_card`. The coordinator remembers the last card's
+* Second swipes of cards: the `play_album`, `play_single` and `play_folder` card aliases call
+  `player.ctrl.play_album_card`, `play_single_card` and `play_folder_card`. The coordinator remembers the last card's
   content. If the same card comes again and the backend's `is_second_swipe_of(content)` agrees,
   the coordinator calls `play_second_swipe()`. The Spotify backend agrees if the content is its
   `last_played_uri` and still the engine's context or track, playing or paused. The action is
-  `playermpd.second_swipe_action` (`custom` is not supported for Spotify). MPD album and song
-  cards have no `is_second_swipe_of`, so they still start over; folder cards keep `play_card`.
+  `playermpd.second_swipe_action` (`custom` is not supported for Spotify). MPD agrees if the
+  song, `('album', albumartist, album)` or `('folder', folder)` is what it loaded last and it is
+  playing or paused. Play card callbacks (folder synchronisation) run for folder cards only.
 
 ## Spotify Soloist
 

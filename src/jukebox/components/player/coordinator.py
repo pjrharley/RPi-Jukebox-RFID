@@ -304,7 +304,9 @@ class PlayerCoordinator:
         Swiping the same card again while its content is still loaded runs the second-swipe
         action instead of starting over, e.g. resumes it (see :meth:`_play_content_card`).
         """
-        return self._play_content_card(provider, content_uri,
+        # Local albums have no URI: they are known by artist and name
+        content = content_uri or ('album', albumartist, album)
+        return self._play_content_card(provider, content,
                                        lambda: self.play_album(albumartist, album, content_uri, provider))
 
     @plugs.tag
@@ -312,11 +314,20 @@ class PlayerCoordinator:
         """Play a song or other single item from a card (the ``play_single`` card action), like :meth:`play_album_card`."""
         return self._play_content_card(provider, song_url, lambda: self.play_single(song_url, provider))
 
-    def _play_content_card(self, provider, content, play):
+    @plugs.tag
+    def play_folder_card(self, folder: str, recursive: bool = False):
+        """Play a music folder from a card (the ``play_folder`` card action), like :meth:`play_album_card`."""
+        return self._play_content_card(None, ('folder', folder), lambda: self.play_folder(folder, recursive),
+                                       folder=folder)
+
+    def _play_content_card(self, provider, content, play, folder=None):
         """Play content from a card, or run the second-swipe action for the same card again.
 
         It is a second swipe if the previous card was for the same content and its backend
         still has it loaded. Backends without ``is_second_swipe_of`` always play.
+
+        :param folder: The music folder of folder cards, passed to the play card callbacks
+            (e.g. to synchronise it); other content runs no callbacks
         """
         with self._lock:
             card = (self._content_backend_name(provider), content)
@@ -325,11 +336,11 @@ class PlayerCoordinator:
             backend = self._content_backend(provider)
             is_second_swipe = getattr(backend, 'is_second_swipe_of', None)
             if repeated and is_second_swipe is not None and is_second_swipe(content):
-                if self._play_card_callbacks is not None:
-                    self._play_card_callbacks.run_callbacks(content, PlayCardState.secondSwipe)
+                if self._play_card_callbacks is not None and folder is not None:
+                    self._play_card_callbacks.run_callbacks(folder, PlayCardState.secondSwipe)
                 return backend.play_second_swipe()
-            if self._play_card_callbacks is not None:
-                self._play_card_callbacks.run_callbacks(content, PlayCardState.firstSwipe)
+            if self._play_card_callbacks is not None and folder is not None:
+                self._play_card_callbacks.run_callbacks(folder, PlayCardState.firstSwipe)
             return play()
 
     @plugs.tag
