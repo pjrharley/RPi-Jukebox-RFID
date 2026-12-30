@@ -20,16 +20,16 @@ cmd_alias_definitions = {
         'method': 'play_card'},
     'play_album': {
         'title': 'Play Album triggered by card swipe',
-        'note': "This function plays the content of a given album",
+        'note': "This function plays the content of a given album; swiping the card again resumes it",
         'package': 'player',
         'plugin': 'ctrl',
-        'method': 'play_album'},
+        'method': 'play_album_card'},
     'play_single': {
         'title': 'Play a single song triggered by card swipe',
-        'note': "This function plays the content of a given song URL",
+        'note': "This function plays the content of a given song URL; swiping the card again resumes it",
         'package': 'player',
         'plugin': 'ctrl',
-        'method': 'play_single'},
+        'method': 'play_single_card'},
     'play_folder': {
         'title': 'Play a folder URL triggered by card swipe',
         'note': "This function plays the content of a given folder URL",

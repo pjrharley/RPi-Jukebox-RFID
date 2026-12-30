@@ -289,9 +289,18 @@ All player controls work the same for Spotify and local music: the Web App playe
 volume, the stop-player and sleep timers, and the idle shutdown, which treats Spotify playback as
 activity.
 
-> [!NOTE]
-> Like local album and song cards, Spotify cards always start playback from the beginning.
-> The second-swipe actions currently only apply to `play_card` folder cards.
+### Swiping a card again resumes it
+
+Taking a Spotify card off the reader pauses it. Putting the same card back on continues where it
+paused, like local folder cards. More precisely, swiping the same card again runs the box's
+second-swipe action, `playermpd.second_swipe_action` in `shared/settings/jukebox.yaml`. The
+default, `toggle`, resumes paused content and pauses playing content. Set it to `none` to start
+cards over every time.
+
+It counts as swiping the same card again if no other card was swiped in between and Spotify
+still plays or has paused that content. After a different card, or music started from a phone
+with Spotify Connect, the card starts from the beginning. Podcasts and audiobooks continue where
+they stopped either way.
 
 ## Troubleshooting
 

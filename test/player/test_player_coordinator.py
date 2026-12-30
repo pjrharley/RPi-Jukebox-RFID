@@ -396,8 +396,9 @@ def test_combined_catalog_ignores_unavailable_optional_backend():
 def test_existing_rpc_aliases_still_target_player_ctrl():
     expected_methods = {
         'play_card': 'play_card',
-        'play_album': 'play_album',
-        'play_single': 'play_single',
+        # Cards resume their content when swiped again
+        'play_album': 'play_album_card',
+        'play_single': 'play_single_card',
         'play_folder': 'play_folder',
         'play': 'play',
         'pause': 'pause',
@@ -424,3 +425,75 @@ def test_exit_closes_all_backends_in_reverse_registration_order():
     coordinator.register_backend('second', second)
 
     assert coordinator.exit() == [sentinel.second, sentinel.first]
+
+
+def card_backends(second_swipe=True):
+    mpd = backend_with(play_album=Mock(), play_single=Mock(), play_folder=Mock(), is_second_swipe=Mock(return_value=False))
+    spotify = backend_with(play_album=Mock(), play_single=Mock(), set_active=Mock(),
+                           is_second_swipe_of=Mock(return_value=second_swipe), play_second_swipe=Mock())
+    callbacks = Mock()
+    coordinator = PlayerCoordinator(play_card_callbacks=callbacks)
+    coordinator.register_backend('mpd', mpd)
+    coordinator.register_backend('spotify', spotify)
+    return coordinator, mpd, spotify, callbacks
+
+
+def test_swiping_the_same_card_again_runs_the_second_swipe_action():
+    coordinator, _, spotify, callbacks = card_backends()
+
+    coordinator.play_album_card('Band', 'Album', 'spotify:album:A', 'spotify')
+    coordinator.play_album_card('Band', 'Album', 'spotify:album:A', 'spotify')
+
+    spotify.play_album.assert_called_once_with('Band', 'Album', 'spotify:album:A')
+    spotify.is_second_swipe_of.assert_called_once_with('spotify:album:A')
+    spotify.play_second_swipe.assert_called_once_with()
+    assert [c.args for c in callbacks.run_callbacks.call_args_list] == [
+        ('spotify:album:A', PlayCardState.firstSwipe),
+        ('spotify:album:A', PlayCardState.secondSwipe),
+    ]
+
+
+def test_another_card_in_between_starts_the_content_over():
+    coordinator, mpd, spotify, _ = card_backends()
+
+    coordinator.play_album_card('Band', 'Album', 'spotify:album:A', 'spotify')
+    coordinator.play_single_card('spotify:track:T', 'spotify')
+    coordinator.play_card('folder')
+    coordinator.play_album_card('Band', 'Album', 'spotify:album:A', 'spotify')
+
+    assert spotify.play_album.call_count == 2
+    spotify.play_second_swipe.assert_not_called()
+
+
+def test_content_no_longer_loaded_starts_over():
+    # e.g. something else was started from a phone with Spotify Connect
+    coordinator, _, spotify, _ = card_backends(second_swipe=False)
+
+    coordinator.play_single_card('spotify:track:T', 'spotify')
+    coordinator.play_single_card('spotify:track:T', 'spotify')
+
+    assert spotify.play_single.call_count == 2
+    spotify.play_second_swipe.assert_not_called()
+
+
+def test_backends_without_second_swipe_always_play_cards():
+    coordinator, mpd, _, _ = card_backends()
+
+    coordinator.play_album_card('Band', 'Album')
+    coordinator.play_album_card('Band', 'Album')
+    coordinator.play_single_card('song.mp3')
+    coordinator.play_single_card('song.mp3')
+
+    assert mpd.play_album.call_count == 2
+    assert mpd.play_single.call_count == 2
+    mpd.is_second_swipe.assert_not_called()
+
+
+def test_web_app_play_never_counts_as_second_swipe():
+    coordinator, _, spotify, _ = card_backends()
+
+    coordinator.play_album('Band', 'Album', 'spotify:album:A', 'spotify')
+    coordinator.play_album('Band', 'Album', 'spotify:album:A', 'spotify')
+
+    assert spotify.play_album.call_count == 2
+    spotify.is_second_swipe_of.assert_not_called()

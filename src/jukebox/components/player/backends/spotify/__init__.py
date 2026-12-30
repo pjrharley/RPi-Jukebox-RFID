@@ -99,6 +99,16 @@ def map_status(state: Optional[EngineState]) -> dict:
     return status
 
 
+def _same_uri(uri: str, candidate: Optional[str]) -> bool:
+    """Return whether ``candidate`` (as reported by the engine) is the normalized ``uri``."""
+    if not candidate:
+        return False
+    try:
+        return uri_utils.normalize_uri(candidate) == uri
+    except ValueError:
+        return False
+
+
 class SpotifyBackend:
     """Player backend for Spotify playback through a Spotify Connect engine.
 
@@ -114,13 +124,22 @@ class SpotifyBackend:
 
     def __init__(self, engine: SpotifyEngine, web_api: SpotifyWebApi = None, poll_interval: float = 0.25,
                  resume_store: ResumeStore = None, content_settings: ContentSettingsStore = None,
-                 shuffle_defaults: Optional[dict] = None):
+                 shuffle_defaults: Optional[dict] = None, second_swipe_action: Optional[str] = None):
         self.engine = engine
         self.web_api = web_api
         self.poll_interval = poll_interval
         self.resume_store = resume_store or ResumeStore()
         self.content_settings = content_settings or ContentSettingsStore()
         self.shuffle_defaults = dict(DEFAULT_SHUFFLE if shuffle_defaults is None else shuffle_defaults)
+        #: Run when the card of the content that is still loaded is swiped again, see :meth:`is_second_swipe`
+        self.second_swipe_action = {
+            'toggle': self.toggle,
+            'play': self.play,
+            'skip': self.next,
+            'rewind': self.rewind,
+            'replay': self.replay,
+            'replay_if_stopped': self.replay_if_stopped,
+        }.get(second_swipe_action)
         #: Called without arguments when Spotify Connect playback starts while the
         #: backend is inactive. The plugin sets this to select the backend.
         self.on_external_playback = None
@@ -457,6 +476,29 @@ class SpotifyBackend:
             logger.warning(f"Could not resume '{uri}', playing from the beginning: {e}")
             self.resume_store.remove(uri)
             self.engine.load(uri, shuffle=shuffle)
+
+    def is_second_swipe_of(self, content_uri: str) -> bool:
+        """Return whether a card for ``content_uri`` should run the second-swipe action.
+
+        True if a second-swipe action is configured and the content is still what Spotify plays
+        or has paused: started from the box last, and not replaced by Spotify Connect playback.
+        """
+        if self.second_swipe_action is None or self.last_played_uri is None:
+            return False
+        try:
+            uri = uri_utils.normalize_uri(content_uri)
+            state = self.engine.status()
+        except (ValueError, SpotifyEngineError):
+            return False
+        if uri != self.last_played_uri or state is None or state.state not in ('play', 'pause'):
+            return False
+        loaded = [state.context_uri, state.track.uri if state.track else None]
+        return any(_same_uri(uri, candidate) for candidate in loaded)
+
+    def play_second_swipe(self):
+        """Run the configured second-swipe action, e.g. resume the paused content."""
+        logger.info("Second swipe of the loaded Spotify content")
+        self.second_swipe_action()
 
     def play_single(self, song_url):
         """Play a Spotify track (or any other Spotify URI / share link)"""

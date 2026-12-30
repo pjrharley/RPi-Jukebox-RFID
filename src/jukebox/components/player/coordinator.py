@@ -19,6 +19,8 @@ class PlayerCoordinator:
         self._active_backend_name: Optional[str] = None
         self._lock = threading.RLock()
         self._play_card_callbacks = play_card_callbacks
+        #: (backend name, content) of the last card played, to tell a second swipe of the same card
+        self._last_card = None
 
     def register_backend(self, name: str, backend: Any, make_active: bool = False) -> None:
         """Register a backend, selecting the first registered backend by default."""
@@ -233,6 +235,7 @@ class PlayerCoordinator:
     @plugs.tag
     def play_card(self, folder: str, recursive: bool = False):
         with self._lock:
+            self._last_card = (self._content_backend_name(), folder)
             backend = self._content_backend()
             is_second_swipe = self._call_backend(backend, 'is_second_swipe', folder)
             if is_second_swipe:
@@ -288,6 +291,46 @@ class PlayerCoordinator:
             backend = self._content_backend(provider)
             args = (albumartist, album, content_uri) if content_uri else (albumartist, album)
             return self._call_backend(backend, 'play_album', *args)
+
+    @plugs.tag
+    def play_album_card(
+            self,
+            albumartist: str,
+            album: str,
+            content_uri=None,
+            provider=None):
+        """Play an album or playlist from a card (the ``play_album`` card action).
+
+        Swiping the same card again while its content is still loaded runs the second-swipe
+        action instead of starting over, e.g. resumes it (see :meth:`_play_content_card`).
+        """
+        return self._play_content_card(provider, content_uri,
+                                       lambda: self.play_album(albumartist, album, content_uri, provider))
+
+    @plugs.tag
+    def play_single_card(self, song_url, provider=None):
+        """Play a song or other single item from a card (the ``play_single`` card action), like :meth:`play_album_card`."""
+        return self._play_content_card(provider, song_url, lambda: self.play_single(song_url, provider))
+
+    def _play_content_card(self, provider, content, play):
+        """Play content from a card, or run the second-swipe action for the same card again.
+
+        It is a second swipe if the previous card was for the same content and its backend
+        still has it loaded. Backends without ``is_second_swipe_of`` always play.
+        """
+        with self._lock:
+            card = (self._content_backend_name(provider), content)
+            repeated = content is not None and card == self._last_card
+            self._last_card = card
+            backend = self._content_backend(provider)
+            is_second_swipe = getattr(backend, 'is_second_swipe_of', None)
+            if repeated and is_second_swipe is not None and is_second_swipe(content):
+                if self._play_card_callbacks is not None:
+                    self._play_card_callbacks.run_callbacks(content, PlayCardState.secondSwipe)
+                return backend.play_second_swipe()
+            if self._play_card_callbacks is not None:
+                self._play_card_callbacks.run_callbacks(content, PlayCardState.firstSwipe)
+            return play()
 
     @plugs.tag
     def get_content_settings(self, content_uri: str, provider=None):

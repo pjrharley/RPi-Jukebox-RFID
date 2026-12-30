@@ -196,7 +196,7 @@ Topics marked _in progress_ are already in the process of implementation by comm
 - [x] Playback through go-librespot as optional player backend
 - [x] Library source with the user's playlists and saved albums (Spotify Web API)
 - [x] Card assignment from the library and catalog search
-- [ ] Second swipe actions for Spotify cards
+- [x] Second swipe actions for Spotify cards
 
 ### Others
 

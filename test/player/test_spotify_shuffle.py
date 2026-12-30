@@ -204,3 +204,52 @@ def test_shuffle_defaults_come_from_the_configuration(monkeypatch, configured, e
     monkeypatch.setattr(spotify_plugin, 'cfg', cfg)
 
     assert spotify_plugin.shuffle_defaults() == expected
+
+
+# -- second swipe ----------------------------------------------------------
+def second_swipe_backend(state, action='toggle'):
+    from components.player.backends.spotify.engine import EngineState, TrackInfo
+    engine = Mock()
+    backend = SpotifyBackend(engine, content_settings=ContentSettingsStore(), second_swipe_action=action)
+    backend.play_album('Band', 'Album', 'https://open.spotify.com/album/A?si=x')
+    engine.status.return_value = state and EngineState(state=state, context_uri=ALBUM,
+                                                       track=TrackInfo(uri='spotify:track:T1'))
+    return backend
+
+
+@pytest.mark.parametrize(('state', 'expected'), [('pause', True), ('play', True), ('stop', False), (None, False)])
+def test_second_swipe_needs_the_content_still_loaded(state, expected):
+    assert second_swipe_backend(state).is_second_swipe_of(ALBUM) is expected
+
+
+def test_second_swipe_needs_the_same_content():
+    backend = second_swipe_backend('pause')
+
+    assert backend.is_second_swipe_of(PLAYLIST) is False
+    # Spotify Connect playback of other content replaced it
+    import dataclasses
+    backend.engine.status.return_value = dataclasses.replace(backend.engine.status.return_value, context_uri=PLAYLIST)
+    assert backend.is_second_swipe_of(ALBUM) is False
+
+
+def test_second_swipe_of_a_single_track_checks_the_track():
+    from components.player.backends.spotify.engine import EngineState, TrackInfo
+    engine = Mock()
+    backend = SpotifyBackend(engine, content_settings=ContentSettingsStore(), second_swipe_action='toggle')
+    backend.play_single(TRACK)
+    engine.status.return_value = EngineState(state='pause', context_uri=ALBUM, track=TrackInfo(uri=TRACK))
+
+    assert backend.is_second_swipe_of(TRACK) is True
+
+
+def test_second_swipe_runs_the_configured_action():
+    backend = second_swipe_backend('pause')
+
+    backend.play_second_swipe()
+
+    backend.engine.toggle.assert_called_once_with()
+
+
+@pytest.mark.parametrize('action', ['none', 'custom', None])
+def test_without_a_second_swipe_action_cards_start_over(action):
+    assert second_swipe_backend('pause', action).is_second_swipe_of(ALBUM) is False

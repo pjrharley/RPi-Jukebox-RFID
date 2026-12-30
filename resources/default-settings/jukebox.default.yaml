@@ -102,6 +102,7 @@ playermpd:
   second_swipe_action:
     # Note: Does not follow the RPC alias convention (yet)
     # Must be one of: 'toggle', 'play', 'skip', 'rewind', 'replay', 'none'
+    # Also used by Spotify album and song cards (not 'custom')
     alias: toggle
   library:
     update_on_startup: true

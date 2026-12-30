@@ -332,7 +332,10 @@ def _register_spotify_backend(player_ctrl: PlayerCoordinator, plugin_module_name
                              poll_interval=cfg.setndefault('spotify', 'status_poll_interval', value=0.25),
                              resume_store=ResumeStore(resume_file),
                              content_settings=ContentSettingsStore(content_settings_file),
-                             shuffle_defaults=shuffle_defaults())
+                             shuffle_defaults=shuffle_defaults(),
+                             # The box's second-swipe action, configured with the local player
+                             second_swipe_action=cfg.getn('playermpd', 'second_swipe_action', 'alias',
+                                                          default='none'))
     backend.on_external_playback = lambda: player_ctrl.select_backend('spotify')
     player_ctrl.register_backend('spotify', backend)
     backend.start()
