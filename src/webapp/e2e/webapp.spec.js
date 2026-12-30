@@ -134,6 +134,25 @@ async function mockBackend(
     if (key === 'get_app_settings') {
       result = { show_covers: showCovers };
     }
+    if (key === 'lookup') {
+      const { link } = payload.kwargs;
+      if (!link.includes('37i9dQZF1DXcBWIGoYBM5M')) {
+        await route.fulfill({
+          body: JSON.stringify({ id: payload.id, error: { message: `Not a valid Spotify reference: '${link}'` } }),
+          contentType: 'application/json',
+        });
+        return;
+      }
+      result = {
+        album: null,
+        artists: ['Spotify'],
+        cover_url: null,
+        duration_ms: null,
+        name: "Today's Top Hits",
+        type: 'playlist',
+        uri: 'spotify:playlist:37i9dQZF1DXcBWIGoYBM5M',
+      };
+    }
     if (key === 'get_content_settings' || key === 'set_content_settings') {
       // Albums play in order and playlists shuffled unless set otherwise
       result = {
@@ -772,6 +791,41 @@ test('Spotify artists are found with albums and assigned like them', async ({ pa
     rpcCalls.find(call => call.plugin === 'register_card')?.kwargs.args
   )).toEqual(['Daft Punk', 'Daft Punk', 'spotify:artist:4tZwfgrHOc3mvqYlEYSvVi', 'spotify']);
   expect(consoleErrors).toEqual([]);
+});
+
+test('Pasted Spotify links are looked up instead of searched for', async ({ page }) => {
+  const consoleErrors = collectConsoleErrors(page);
+  const { rpcCalls } = await mockBackend(page, { spotify: true });
+  await page.goto('/#/cards/0001234567/edit');
+
+  await page.getByLabel('Actions').selectOption('play_music');
+  const searchBox = page.getByRole('textbox', { name: 'Search Spotify' });
+  await expect(page.getByText('Or paste a Spotify link', { exact: false })).toBeVisible();
+
+  await searchBox.fill('https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M?si=abc');
+  await page.keyboard.press('Enter');
+  await expect.poll(() => rpcCalls.find(call => call.method === 'lookup')?.kwargs)
+    .toEqual({ link: 'https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M?si=abc' });
+  expect(rpcCalls.filter(call => call.method === 'search')).toEqual([]);
+
+  await page.getByRole('button', { name: "Today's Top Hits" }).click();
+  await expect(page.getByText('Selected album')).toBeVisible();
+  await page.getByRole('button', { name: 'Save' }).click();
+  await expect.poll(() => (
+    rpcCalls.find(call => call.plugin === 'register_card')?.kwargs.args
+  )).toEqual(['Spotify', "Today's Top Hits", 'spotify:playlist:37i9dQZF1DXcBWIGoYBM5M', 'spotify']);
+  expect(consoleErrors).toEqual([]);
+});
+
+test('A link that is not to Spotify content says so', async ({ page }) => {
+  await mockBackend(page, { spotify: true });
+  await page.goto('/#/cards/0001234567/edit');
+
+  await page.getByLabel('Actions').selectOption('play_music');
+  await page.getByRole('textbox', { name: 'Search Spotify' }).fill('spotify:podcast:nothing');
+  await page.keyboard.press('Enter');
+
+  await expect(page.getByText('This is not a Spotify link to a song', { exact: false })).toBeVisible();
 });
 
 test('Spotify search results keep their type chips in view', async ({ page }) => {

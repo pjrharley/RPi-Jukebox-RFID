@@ -285,9 +285,10 @@ class SpotifyWebApi:
         try:
             entries = self._collect(self._client.playlist_items(content_id, additional_types=('track',)))
         except Exception as e:
-            if getattr(e, 'http_status', None) != 403:
+            if getattr(e, 'http_status', None) not in (403, 404):
                 raise
-            # Development Mode apps only get the contents of playlists the user owns or collaborates on
+            # Development Mode apps only get the contents of playlists the user owns or collaborates on:
+            # others answer 403, Spotify's own playlists (e.g. "This Is ...") 404
             logger.info(f"Spotify does not share the tracks of playlist '{content_id}'")
             return []
         # Since February 2026 playlist entries carry the track as 'item' (previously 'track')

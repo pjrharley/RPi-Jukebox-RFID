@@ -214,8 +214,13 @@ Spotify content is assigned to cards like local music:
   **Your library** to filter your saved items, or **All of Spotify** to search the whole Spotify
   catalog for the type of the selected tab: albums on **Albums**, playlists on **Playlists**,
   songs on **Songs**, and so on. Select a song to play it, or any other result to see its tracks,
-  episodes or chapters. In the card editor, choose **Play music** and use **Search Spotify** to
-  search all types at once and assign a result directly.
+  episodes or chapters. Artists are found on the **Albums** tab. In the card editor, choose
+  **Play music** and use **Search Spotify** to search all types at once and assign a result
+  directly. An artist card plays that artist's music, shuffled by default.
+* **By link:** paste a Spotify link into **Search Spotify** in the card editor (in the Spotify
+  app: **Share › Copy link**). This also works for content that search does not find, such as
+  Spotify's own playlists like "This Is …" or "… Radio": Spotify does not share them with apps
+  like the Jukebox in search results or track lists, but they play.
 
 ### Albums play in order, playlists shuffled
 

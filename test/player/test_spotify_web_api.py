@@ -376,9 +376,13 @@ def test_search_marks_playlist_track_availability():
     assert results[0]['tracks_available'] is False
 
 
-def test_unshared_playlist_lists_no_tracks():
-    error = Exception('Forbidden')
-    error.http_status = 403
+@pytest.mark.parametrize('status', [
+    403,  # other users' playlists
+    404,  # Spotify's own playlists, e.g. "This Is ..."
+])
+def test_unshared_playlist_lists_no_tracks(status):
+    error = Exception('Not shared')
+    error.http_status = status
     client = Mock()
     client.playlist_items.side_effect = error
 

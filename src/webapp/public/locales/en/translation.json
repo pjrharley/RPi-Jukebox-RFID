@@ -73,8 +73,13 @@
               "playlist": "Playlist",
               "show": "Podcast",
               "audiobook": "Audiobook",
-              "artist": "Artist"
-            }
+              "artist": "Artist",
+              "episode": "Episode",
+              "collection": "Liked Songs"
+            },
+            "link-hint": "Or paste a Spotify link (Share › Copy link in Spotify), for example for Spotify’s own playlists like “This Is …”.",
+            "link-error": "This is not a Spotify link to a song, album, artist, playlist, podcast, episode or audiobook.",
+            "unnamed": "Spotify link"
           },
           "shuffle": {
             "label": "Shuffle",

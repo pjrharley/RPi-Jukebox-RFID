@@ -114,6 +114,12 @@ const commands = {
     method: 'search',
     argKeys: ['query', 'types', 'limit'],
   },
+  spotifyLookup: {
+    _package: 'player',
+    plugin: 'spotify',
+    method: 'lookup',
+    argKeys: ['link'],
+  },
   // Playback settings of an album or playlist (shuffle), shared by every card for it
   getContentSettings: {
     _package: 'player',

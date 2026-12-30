@@ -24,6 +24,10 @@ import request from '../../../../../utils/request';
 
 const SEARCH_TYPES = 'track,album,artist,playlist,show,audiobook';
 
+// A pasted share link or URI is looked up instead of searched for: it also finds content
+// that search does not return, such as Spotify's own playlists
+const isSpotifyLink = (text) => /^(https?:\/\/open\.spotify\.com\/|spotify:)/i.test(text);
+
 // Colour-code the result type so tracks / albums / playlists / podcasts /
 // audiobooks are distinguishable at a glance. Values map to MUI Chip palette colours.
 const TYPE_COLORS = {
@@ -33,16 +37,19 @@ const TYPE_COLORS = {
   playlist: 'success',
   show: 'warning',
   audiobook: 'primary',
+  episode: 'warning',
+  collection: 'success',
 };
 
-// Spotify content is played through the provider-neutral player commands:
-// tracks with play_single; albums, artists, playlists, podcasts and audiobooks with play_album.
-const searchResultToCommand = ({ type, uri, name, artists = [] }) => (
-  type === 'track'
+// Spotify content is played through the provider-neutral player commands: tracks and
+// single episodes with play_single; albums, artists, playlists, podcasts and audiobooks
+// with play_album. Content without details from Spotify still gets a name.
+const searchResultToCommand = ({ type, uri, name, artists = [] }, fallbackName = uri) => (
+  ['track', 'episode'].includes(type)
     ? ['play_single', { song_url: uri, provider: 'spotify' }]
     : ['play_album', {
-        albumartist: artists.join(', '),
-        album: name,
+        albumartist: artists.join(', ') || 'Spotify',
+        album: name || fallbackName,
         content_uri: uri,
         provider: 'spotify',
       }]
@@ -58,13 +65,13 @@ const SpotifySearchResult = ({ result, onSelect }) => {
     type,
   } = result;
 
-  const secondary = [artists.join(', '), type === 'track' ? album : null]
+  const secondary = [artists.join(', '), ['track', 'episode'].includes(type) ? album : null]
     .filter(Boolean)
     .join(' • ');
 
   return (
     <ListItem disablePadding>
-      <ListItemButton onClick={() => onSelect(result)} aria-label={name}>
+      <ListItemButton onClick={() => onSelect(result)} aria-label={name || result.uri}>
         <ListItemAvatar>
           <Avatar variant="rounded" src={cover_url || undefined} alt={name}>
             <AlbumIcon />
@@ -73,7 +80,7 @@ const SpotifySearchResult = ({ result, onSelect }) => {
         {/* No intrinsic width: long names would otherwise widen the whole card, which
             clips the type chip. The text fills the row and truncates instead. */}
         <ListItemText
-          primary={name}
+          primary={name || t('cards.controls.actions.play-music.spotify.unnamed')}
           secondary={secondary}
           sx={{ minWidth: 0, width: 0 }}
           slotProps={{
@@ -100,6 +107,7 @@ const SpotifySearch = ({ onSelect }) => {
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState(null);
   const [hasSearched, setHasSearched] = useState(false);
+  const [searchedLink, setSearchedLink] = useState(false);
 
   const handleSearch = async () => {
     const trimmed = query.trim();
@@ -107,15 +115,17 @@ const SpotifySearch = ({ onSelect }) => {
 
     setIsLoading(true);
     setError(null);
-    const { result, error: requestError } = await request('spotifySearch', {
-      query: trimmed,
-      types: SEARCH_TYPES,
-    });
+    const isLink = isSpotifyLink(trimmed);
+    const { result, error: requestError } = isLink
+      ? await request('spotifyLookup', { link: trimmed })
+      : await request('spotifySearch', { query: trimmed, types: SEARCH_TYPES });
     setIsLoading(false);
     setHasSearched(true);
+    setSearchedLink(isLink);
 
     if (requestError) setError(requestError);
-    setResults(Array.isArray(result) ? result : []);
+    if (isLink) setResults(result && !requestError ? [result] : []);
+    else setResults(Array.isArray(result) ? result : []);
   };
 
   const handleKeyDown = (event) => {
@@ -126,7 +136,10 @@ const SpotifySearch = ({ onSelect }) => {
   };
 
   const handleSelect = (result) => {
-    const [command, args] = searchResultToCommand(result);
+    const [command, args] = searchResultToCommand(
+      result,
+      t('cards.controls.actions.play-music.spotify.unnamed'),
+    );
     onSelect(command, args);
     setResults([]);
     setHasSearched(false);
@@ -141,6 +154,7 @@ const SpotifySearch = ({ onSelect }) => {
         onChange={(event) => setQuery(event.target.value)}
         onKeyDown={handleKeyDown}
         label={t('cards.controls.actions.play-music.spotify.search-label')}
+        helperText={t('cards.controls.actions.play-music.spotify.link-hint')}
         slotProps={{
           input: {
             endAdornment: (
@@ -166,7 +180,9 @@ const SpotifySearch = ({ onSelect }) => {
 
       {!isLoading && error &&
         <Typography sx={{ marginTop: '10px' }}>
-          {t('cards.controls.actions.play-music.spotify.search-error')}
+          {t(searchedLink
+            ? 'cards.controls.actions.play-music.spotify.link-error'
+            : 'cards.controls.actions.play-music.spotify.search-error')}
         </Typography>
       }
 
@@ -193,5 +209,5 @@ const SpotifySearch = ({ onSelect }) => {
   );
 };
 
-export { searchResultToCommand };
+export { isSpotifyLink, searchResultToCommand };
 export default SpotifySearch;

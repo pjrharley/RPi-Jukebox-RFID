@@ -281,3 +281,37 @@ def test_play_spotify_cards_are_migrated(tmp_path):
     assert migrated['D'] == {'alias': 'play_spotify'}
     assert spotify_plugin.migrate_play_spotify_cards(str(cards)) == []
     assert spotify_plugin.migrate_play_spotify_cards(str(tmp_path / 'missing.yaml')) == []
+
+
+def test_lookup_resolves_share_links_with_their_details():
+    web_api = Mock()
+    web_api.get_metadata.return_value = {
+        'uri': 'spotify:playlist:37i9dQZF1DXcBWIGoYBM5M', 'type': 'playlist', 'name': "Today's Top Hits",
+        'artists': ['Spotify'], 'album': None, 'cover_url': 'cover', 'duration_ms': None,
+    }
+    account = spotify_plugin.SpotifyAccount(Mock(), web_api)
+
+    result = account.lookup('https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M?si=abc')
+
+    web_api.get_metadata.assert_called_once_with('spotify:playlist:37i9dQZF1DXcBWIGoYBM5M')
+    assert result == {
+        'uri': 'spotify:playlist:37i9dQZF1DXcBWIGoYBM5M', 'type': 'playlist', 'name': "Today's Top Hits",
+        'artists': ['Spotify'], 'album': None, 'cover_url': 'cover', 'duration_ms': None,
+    }
+
+
+def test_lookup_without_details_still_returns_the_content():
+    web_api = Mock()
+    web_api.get_metadata.return_value = {}
+    account = spotify_plugin.SpotifyAccount(Mock(), web_api)
+
+    # Audiobooks play as shows
+    assert account.lookup('https://open.spotify.com/intl-de/audiobook/BOOK') == {
+        'uri': 'spotify:show:BOOK', 'type': 'show', 'name': None,
+        'artists': [], 'album': None, 'cover_url': None, 'duration_ms': None,
+    }
+
+
+def test_lookup_rejects_other_text():
+    with pytest.raises(ValueError, match='Not a valid Spotify reference'):
+        spotify_plugin.SpotifyAccount(Mock(), Mock()).lookup('https://example.com/playlist/X')

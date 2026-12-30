@@ -73,8 +73,13 @@
               "playlist": "Playlist",
               "show": "Podcast",
               "audiobook": "Hörbuch",
-              "artist": "Künstler"
-            }
+              "artist": "Künstler",
+              "episode": "Folge",
+              "collection": "Lieblingssongs"
+            },
+            "link-hint": "Oder füge einen Spotify-Link ein (Teilen › Link kopieren in Spotify), zum Beispiel für Spotifys eigene Playlists wie „This Is …“.",
+            "link-error": "Das ist kein Spotify-Link zu einem Titel, Album, Künstler, einer Playlist, einem Podcast, einer Folge oder einem Hörbuch.",
+            "unnamed": "Spotify-Link"
           },
           "shuffle": {
             "label": "Zufallswiedergabe",

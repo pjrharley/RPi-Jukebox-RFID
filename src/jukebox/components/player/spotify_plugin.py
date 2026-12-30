@@ -18,7 +18,7 @@ import jukebox.cfghandler
 import jukebox.plugs as plugs
 import jukebox.publishing as publishing
 
-from .backends.spotify import DEFAULT_SHUFFLE, SpotifyBackend, soloist_service
+from .backends.spotify import DEFAULT_SHUFFLE, SpotifyBackend, soloist_service, uri_utils
 from .backends.spotify.engine import SpotifyEngine
 from .backends.spotify.go_librespot_client import GoLibrespotClient
 from .backends.spotify.go_librespot_engine import GoLibrespotEngine
@@ -249,6 +249,30 @@ class SpotifyAccount:
     def search(self, query: str, types: str = 'track,album,playlist', limit: int = 10) -> list:
         """Search the Spotify catalog"""
         return self.web_api.search(query, types, limit)
+
+    @plugs.tag
+    def lookup(self, link: str) -> dict:
+        """Look up a Spotify share link or URI, to assign it to a card.
+
+        Also finds what search does not return, such as Spotify's own playlists. Name, owner
+        and cover come from the Web API where Spotify provides them: without them, the
+        content can still be assigned and played.
+
+        :param link: An ``open.spotify.com`` share link or a ``spotify:`` URI
+        :return: The content in the shape of a search result
+        :raises ValueError: if ``link`` is not a Spotify link or URI
+        """
+        uri = uri_utils.normalize_uri(link)
+        metadata = self.web_api.get_metadata(uri)
+        return {
+            'uri': uri,
+            'type': uri_utils.parse_uri(uri)[0],
+            'name': metadata.get('name'),
+            'artists': metadata.get('artists') or [],
+            'album': metadata.get('album'),
+            'cover_url': metadata.get('cover_url'),
+            'duration_ms': metadata.get('duration_ms'),
+        }
 
 
 def register_spotify_backend(player_ctrl: PlayerCoordinator, plugin_module_name: str):
