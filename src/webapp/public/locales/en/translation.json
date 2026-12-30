@@ -157,7 +157,11 @@
       "songs": "Songs",
       "podcasts": "Podcasts",
       "audiobooks": "Audiobooks",
-      "search-spotify-label": "Search your library and Spotify"
+      "search-scope-label": "Search in",
+      "search-scope-library": "Your library",
+      "search-scope-catalog": "All of Spotify",
+      "search-library-label": "Search your library",
+      "search-catalog-label": "Search all of Spotify"
     },
     "sources": {
       "mpd": "Local",
@@ -243,7 +247,6 @@
       "assign-to-card": "Assign album to card"
     },
     "spotify": {
-      "library": "Your library",
       "songs": "Songs",
       "albums": "Albums",
       "playlists": "Playlists",
@@ -251,7 +254,8 @@
       "audiobooks": "Audiobooks",
       "search-error": "Spotify search failed. Check the Spotify Web API connection in the settings.",
       "no-results": "Nothing found on Spotify.",
-      "tracks-not-shared": "Spotify doesn't share the tracks of playlists you don't own. You can still play this playlist or assign it to a card."
+      "tracks-not-shared": "Spotify doesn't share the tracks of playlists you don't own. You can still play this playlist or assign it to a card.",
+      "catalog-hint": "Type at least two letters to search Spotify."
     }
   },
   "navigation": {

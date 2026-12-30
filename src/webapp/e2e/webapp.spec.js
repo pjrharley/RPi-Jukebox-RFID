@@ -283,7 +283,10 @@ async function mockBackend(
           type: 'audiobook',
           uri: 'spotify:show:dpbook',
         },
-      ];
+      ].filter(({ type }) => (
+        // Like Spotify, only return the requested types
+        (payload.kwargs?.types || 'track,album,playlist,show,audiobook').split(',').includes(type)
+      ));
     }
     if (key === 'list_songs_by_artist_and_album' && payload.kwargs.content_uri === 'spotify:playlist:theirs') {
       result = [];
@@ -714,39 +717,53 @@ test('Spotify search results keep their type chips in view', async ({ page }) =>
   expect(await card.evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0);
 });
 
-test('Spotify library search finds songs, albums and playlists', async ({ page }) => {
+test('Spotify search covers the library or all of Spotify, one type per tab', async ({ page }) => {
   const consoleErrors = collectConsoleErrors(page);
   const { rpcCalls } = await mockBackend(page, { showCovers: true, spotify: true });
+  const searches = () => rpcCalls.filter(call => call.method === 'search').map(call => call.kwargs);
   await page.goto('/#/library/spotify/playlists');
 
+  // The library search filters the library and does not ask Spotify
   await page.getByRole('button', { name: 'Show search' }).click();
-  const searchBox = page.getByRole('textbox', { name: 'Search your library and Spotify' });
-  await searchBox.fill('road');
-  await expect(page.getByRole('heading', { name: 'Your library' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Your library' })).toHaveAttribute('aria-pressed', 'true');
+  await page.getByRole('textbox', { name: 'Search your library' }).fill('road');
   await expect(page.getByText('Road Trip')).toBeVisible();
+  await expect(page.getByText('Hottest 100')).toHaveCount(0);
+  expect(searches()).toEqual([]);
+  await page.getByRole('textbox', { name: 'Search your library' }).fill('');
 
+  await page.getByRole('button', { name: 'All of Spotify' }).click();
+  const searchBox = page.getByRole('textbox', { name: 'Search all of Spotify' });
+  await searchBox.fill('d');
+  await expect(page.getByText('Type at least two letters to search Spotify.')).toBeVisible();
+  await expect(page.getByText('Road Trip')).toBeHidden();
   await searchBox.fill('daft');
 
-  await expect(page.getByRole('heading', { name: 'Songs' })).toBeVisible();
-  await expect(page.getByRole('heading', { name: 'Albums' })).toBeVisible();
-  await expect(page.getByRole('heading', { name: 'Playlists' })).toBeVisible();
+  // The Playlists tab finds playlists only
+  await expect(page.getByText('Daft Punk Mix')).toBeVisible();
+  await expect(page.getByText('Someone', { exact: true })).toBeVisible();
+  await expect(page.getByText('One More Time')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: /Discovery/ })).toHaveCount(0);
+  // Typing is debounced: no searches for the partial queries
+  expect(searches().filter(({ query }) => ['d', 'da', 'daf', 'r', 'ro', 'roa'].includes(query))).toEqual([]);
+  expect(searches().filter(({ query }) => query === 'daft')).toEqual([{ query: 'daft', types: 'playlist' }]);
+
+  // The search follows the tab and keeps its query and scope
+  await page.getByRole('tab', { name: 'Songs' }).click();
+  await expect(page.getByRole('button', { name: 'All of Spotify' })).toHaveAttribute('aria-pressed', 'true');
   // Search results mix albums, so songs show their own cover
   await expect(
     page.getByRole('listitem').filter({ hasText: 'One More Time' }).getByRole('img', { name: 'Cover' }),
   ).toHaveAttribute('src', '/cover-cache/test-cover.png');
-  await expect(page.getByText('Someone', { exact: true })).toBeVisible();
-  // Typing is debounced: no searches for the partial queries
-  const queries = rpcCalls.filter(call => call.method === 'search').map(call => call.kwargs.query);
-  expect(queries.filter(query => query === 'daft')).toHaveLength(1);
-  expect(queries.filter(query => ['d', 'da', 'daf', 'r', 'ro', 'roa'].includes(query))).toEqual([]);
-
-  await expect(page.getByRole('heading', { name: 'Your library' })).toHaveCount(0);
+  await expect(page.getByText('Daft Punk Mix')).toHaveCount(0);
   await page.getByText('One More Time').click();
   await expect.poll(() => (
     rpcCalls.find(call => call.method === 'play_single')?.kwargs
   )).toEqual({ song_url: 'spotify:track:0DiWol3AO6WpXZgp0goxAV', provider: 'spotify' });
 
+  await page.getByRole('tab', { name: 'Albums' }).click();
   await page.getByRole('button', { name: /Discovery/ }).click();
+  expect(searches().map(({ types }) => types)).toEqual(['playlist', 'track', 'album']);
   await expect(page).toHaveURL(/#\/library\/spotify\/albums\/Daft%20Punk\/Discovery\?content_uri=spotify%3Aalbum%3A2noRn2Aes5aoNVsU6iWThc/);
   expect(consoleErrors).toEqual([]);
 });
@@ -780,13 +797,10 @@ test('Spotify songs tab lists, filters and plays Liked Songs', async ({ page }) 
   )).toEqual({ song_url: 'spotify:track:electric', provider: 'spotify' });
 
   await page.getByRole('button', { name: 'Show search' }).click();
-  await page.getByRole('textbox', { name: 'Search your library and Spotify' }).fill('cranberries');
-  await expect(page.getByRole('heading', { name: 'Your library' })).toBeVisible();
+  await page.getByRole('textbox', { name: 'Search your library' }).fill('cranberries');
   await expect(page.getByText('Dreams')).toBeVisible();
   await expect(page.getByText('Electric Love')).toHaveCount(0);
-  await expect.poll(() => (
-    rpcCalls.find(call => call.method === 'search')?.kwargs.query
-  )).toBe('cranberries');
+  expect(rpcCalls.filter(call => call.method === 'search')).toEqual([]);
   expect(consoleErrors).toEqual([]);
 });
 
@@ -798,10 +812,13 @@ test('Spotify library is not reloaded when a search starts or ends', async ({ pa
   const loadsBefore = libraryLoads();
 
   await page.getByRole('button', { name: 'Show search' }).click();
-  const searchBox = page.getByRole('textbox', { name: 'Search your library and Spotify' });
-  await searchBox.fill('road');
-  await expect(page.getByRole('heading', { name: 'Your library' })).toBeVisible();
-  await searchBox.fill('');
+  await page.getByRole('textbox', { name: 'Search your library' }).fill('road');
+  await expect(page.getByText('Hottest 100')).toHaveCount(0);
+  await page.getByRole('button', { name: 'All of Spotify' }).click();
+  await expect(page.getByText('Daft Punk Mix')).toHaveCount(0);
+  await expect(page.getByText('Road Trip')).toBeHidden();
+  await page.getByRole('button', { name: 'Your library' }).click();
+  await page.getByRole('textbox', { name: 'Search your library' }).fill('');
   await expect(page.getByText('Hottest 100')).toBeVisible();
 
   expect(libraryLoads()).toBe(loadsBefore);
@@ -830,12 +847,15 @@ test('Spotify podcasts and audiobooks can be browsed, played and found', async (
 
   await page.getByRole('tab', { name: 'Podcasts' }).click();
   await page.getByRole('button', { name: 'Show search' }).click();
-  await page.getByRole('textbox', { name: 'Search your library and Spotify' }).fill('daft');
-  await expect(page.getByRole('heading', { name: 'Podcasts' })).toBeVisible();
-  await expect(page.getByRole('heading', { name: 'Audiobooks' })).toBeVisible();
+  await page.getByRole('button', { name: 'All of Spotify' }).click();
+  await page.getByRole('textbox', { name: 'Search all of Spotify' }).fill('daft');
+  await expect(page.getByText('Daft Punk Stories Podcast')).toBeVisible();
+  await expect(page.getByText('Daft Punk: The Audiobook')).toHaveCount(0);
   await expect.poll(() => (
     rpcCalls.find(call => call.method === 'search')?.kwargs.types
-  )).toBe('track,album,playlist,show,audiobook');
+  )).toBe('show');
+
+  await page.getByRole('tab', { name: 'Audiobooks' }).click();
   await page.getByRole('button', { name: /Daft Punk: The Audiobook/ }).click();
   await expect(page).toHaveURL(/#\/library\/spotify\/audiobooks\/A%20Biographer\/Daft%20Punk%3A%20The%20Audiobook\?content_uri=spotify%3Ashow%3Adpbook/);
   expect(consoleErrors).toEqual([]);

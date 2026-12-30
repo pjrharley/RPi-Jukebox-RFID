@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 
-import { groupResults } from './spotify-catalog';
+import { groupResults, searchTypesForView } from './spotify-catalog';
 
 test('groupResults shapes Spotify search results like library songs and items', () => {
   const grouped = groupResults([
@@ -25,4 +25,14 @@ test('groupResults shapes Spotify search results like library songs and items', 
   expect(grouped.playlists[0]).toMatchObject({ content_uri: 'spotify:playlist:P', tracks_available: false });
   expect(grouped.podcasts[0]).toMatchObject({ content_uri: 'spotify:show:POD', album: 'Podcast', albumartist: '' });
   expect(grouped.audiobooks[0]).toMatchObject({ content_uri: 'spotify:show:BOOK', album: 'Book', albumartist: 'Author' });
+});
+
+test('searchTypesForView searches only the type of the selected library view', () => {
+  expect(searchTypesForView('albums')).toBe('album');
+  expect(searchTypesForView('playlists')).toBe('playlist');
+  expect(searchTypesForView('songs')).toBe('track');
+  expect(searchTypesForView('podcasts')).toBe('show');
+  expect(searchTypesForView('audiobooks')).toBe('audiobook');
+  // An unknown view searches everything
+  expect(searchTypesForView('other')).toBe('track,album,playlist,show,audiobook');
 });

@@ -157,7 +157,11 @@
       "songs": "Titel",
       "podcasts": "Podcasts",
       "audiobooks": "Hörbücher",
-      "search-spotify-label": "Bibliothek und Spotify durchsuchen"
+      "search-scope-label": "Suchen in",
+      "search-scope-library": "Deine Bibliothek",
+      "search-scope-catalog": "Ganz Spotify",
+      "search-library-label": "Deine Bibliothek durchsuchen",
+      "search-catalog-label": "Ganz Spotify durchsuchen"
     },
     "sources": {
       "mpd": "Lokal",
@@ -243,7 +247,6 @@
       "assign-to-card": "Dieses Album registrieren"
     },
     "spotify": {
-      "library": "Deine Bibliothek",
       "songs": "Titel",
       "albums": "Alben",
       "playlists": "Playlists",
@@ -251,7 +254,8 @@
       "audiobooks": "Hörbücher",
       "search-error": "Die Spotify-Suche ist fehlgeschlagen. Prüfe die Verbindung zur Spotify Web API in den Einstellungen.",
       "no-results": "Auf Spotify wurde nichts gefunden.",
-      "tracks-not-shared": "Spotify gibt die Titel von Playlists, die dir nicht gehören, nicht frei. Du kannst die Playlist trotzdem abspielen oder einer Karte zuweisen."
+      "tracks-not-shared": "Spotify gibt die Titel von Playlists, die dir nicht gehören, nicht frei. Du kannst die Playlist trotzdem abspielen oder einer Karte zuweisen.",
+      "catalog-hint": "Gib mindestens zwei Buchstaben ein, um Spotify zu durchsuchen."
     }
   },
   "navigation": {

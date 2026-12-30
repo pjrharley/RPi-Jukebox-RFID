@@ -9,11 +9,11 @@ import {
 } from 'react-router-dom';
 
 import {
+  Box,
   CircularProgress,
   Grid,
   Stack,
 } from '@mui/material';
-import { useTranslation } from 'react-i18next';
 
 import Albums from './albums';
 import LibraryOverview from './overview';
@@ -21,7 +21,7 @@ import SongList from './albums/song-list';
 import Folders from './folders';
 import LibrarySongs from './library-songs';
 import SpotifyCatalog from './spotify-catalog';
-import LibraryHeader from "../library-header";
+import LibraryHeader, { SEARCH_SCOPES } from "../library-header";
 import SelectorHeader from "../selector-header";
 
 import { buildActionData } from '../../Cards/utils';
@@ -63,9 +63,9 @@ const LibrarySourceView = ({
   isLoadingSources,
   musicFilter,
   registerMusicToCard,
+  searchScope,
   sources,
 }) => {
-  const { t } = useTranslation();
   const { provider, view } = useParams();
   const sourceView = findSourceView(sources, provider, view);
 
@@ -79,9 +79,8 @@ const LibrarySourceView = ({
     );
   }
 
-  // Searching the Spotify source also searches the Spotify catalog
-  const searchesCatalog = provider === 'spotify' && musicFilter.trim();
-  const libraryTitle = searchesCatalog ? t('library.spotify.library') : undefined;
+  // "All of Spotify" searches the Spotify catalog for this view's type instead of the library
+  const searchesCatalog = provider === 'spotify' && searchScope === SEARCH_SCOPES.catalog;
   const library = sourceView.kind === 'songs'
     ? (
       <LibrarySongs
@@ -89,7 +88,6 @@ const LibrarySourceView = ({
         musicFilter={musicFilter}
         provider={provider}
         registerMusicToCard={registerMusicToCard}
-        title={libraryTitle}
       />
     )
     : (
@@ -98,21 +96,23 @@ const LibrarySourceView = ({
         isSelecting={isSelecting}
         musicFilter={musicFilter}
         provider={provider}
-        title={libraryTitle}
         view={view}
       />
     );
 
-  // The library keeps its place in the tree while the search starts and ends, so
-  // it is not mounted again (and reloaded) on every change
+  // The library stays mounted (only hidden) while the catalog is searched, so
+  // switching back does not load it again
   return (
     <Stack spacing={2} sx={{ width: '100%', alignItems: 'center' }}>
-      {library}
-      {provider === 'spotify' &&
+      <Box sx={{ display: searchesCatalog ? 'none' : 'contents' }}>
+        {library}
+      </Box>
+      {searchesCatalog &&
         <SpotifyCatalog
           isSelecting={isSelecting}
-          query={searchesCatalog ? musicFilter : ''}
+          query={musicFilter}
           registerMusicToCard={registerMusicToCard}
+          view={view}
         />
       }
     </Stack>
@@ -191,6 +191,7 @@ const LibraryLists = () => {
   const [isSelecting] = useState(searchParams.get('isSelecting'));
   const [cardId] = useState(searchParams.get('cardId'));
   const [musicFilter, setMusicFilter] = useState('');
+  const [searchScope, setSearchScope] = useState(SEARCH_SCOPES.library);
   const [sources, setSources] = useState([LOCAL_SOURCE]);
   const [isLoadingSources, setIsLoadingSources] = useState(true);
 
@@ -230,7 +231,9 @@ const LibraryLists = () => {
       <Grid container size={12} sx={{ padding: '10px' }}>
         <LibraryHeader
           handleMusicFilter={handleMusicFilter}
+          handleSearchScope={setSearchScope}
           musicFilter={musicFilter}
+          searchScope={searchScope}
           sources={sources}
         />
         <Grid
@@ -261,6 +264,7 @@ const LibraryLists = () => {
                   isLoadingSources={isLoadingSources}
                   musicFilter={musicFilter}
                   registerMusicToCard={registerMusicToCard}
+                  searchScope={searchScope}
                   sources={sources}
                 />
               }

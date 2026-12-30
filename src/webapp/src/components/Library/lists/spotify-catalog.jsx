@@ -14,7 +14,16 @@ import AlbumListItem from './albums/album-list/album-list-item';
 import SongListItem from './albums/song-list/song-list-item';
 import SectionLabel from './section-label';
 
-const SEARCH_TYPES = 'track,album,playlist,show,audiobook';
+const ALL_SEARCH_TYPES = 'track,album,playlist,show,audiobook';
+// Each Spotify library view searches the catalog for its own type only
+const VIEW_SEARCH_TYPES = {
+  songs: 'track',
+  albums: 'album',
+  playlists: 'playlist',
+  podcasts: 'show',
+  audiobooks: 'audiobook',
+};
+const searchTypesForView = (view) => VIEW_SEARCH_TYPES[view] || ALL_SEARCH_TYPES;
 const SEARCH_DELAY_MS = 400;
 const MIN_QUERY_LENGTH = 2;
 
@@ -58,12 +67,13 @@ const Section = ({ kind, title, children }) => (
   </Box>
 );
 
-const SpotifyCatalog = ({ isSelecting, query, registerMusicToCard }) => {
+const SpotifyCatalog = ({ isSelecting, query, registerMusicToCard, view }) => {
   const { t } = useTranslation();
   const [results, setResults] = useState([]);
   const [error, setError] = useState(null);
   const [isLoading, setIsLoading] = useState(false);
   const trimmed = query.trim();
+  const types = searchTypesForView(view);
 
   useEffect(() => {
     if (trimmed.length < MIN_QUERY_LENGTH) {
@@ -77,7 +87,7 @@ const SpotifyCatalog = ({ isSelecting, query, registerMusicToCard }) => {
     const timer = setTimeout(async () => {
       const { result, error: requestError } = await request('spotifySearch', {
         query: trimmed,
-        types: SEARCH_TYPES,
+        types,
       });
       if (!isCurrent) return;
       setIsLoading(false);
@@ -89,9 +99,11 @@ const SpotifyCatalog = ({ isSelecting, query, registerMusicToCard }) => {
       isCurrent = false;
       clearTimeout(timer);
     };
-  }, [trimmed]);
+  }, [trimmed, types]);
 
-  if (trimmed.length < MIN_QUERY_LENGTH) return null;
+  if (trimmed.length < MIN_QUERY_LENGTH) {
+    return <Typography>{t('library.spotify.catalog-hint')}</Typography>;
+  }
   if (isLoading) return <CircularProgress />;
   if (error) return <Typography>{t('library.spotify.search-error')}</Typography>;
   if (!results.length) return <Typography>{t('library.spotify.no-results')}</Typography>;
@@ -125,5 +137,5 @@ const SpotifyCatalog = ({ isSelecting, query, registerMusicToCard }) => {
   );
 };
 
-export { groupResults };
+export { groupResults, searchTypesForView };
 export default SpotifyCatalog;

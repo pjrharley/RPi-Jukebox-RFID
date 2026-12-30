@@ -12,11 +12,25 @@ import {
   Tab,
   Tabs,
   TextField,
+  ToggleButton,
+  ToggleButtonGroup,
 } from "@mui/material";
 
 import SearchIcon from '@mui/icons-material/Search';
 
-const LibraryHeader = ({ handleMusicFilter, musicFilter, sources }) => {
+// What the search of the Spotify source covers: the user's library, or the whole Spotify catalog
+export const SEARCH_SCOPES = {
+  library: 'library',
+  catalog: 'catalog',
+};
+
+const LibraryHeader = ({
+  handleMusicFilter,
+  handleSearchScope,
+  musicFilter,
+  searchScope,
+  sources,
+}) => {
   const { pathname, search: urlSearch } = useLocation();
   const navigate = useNavigate();
   const { t } = useTranslation();
@@ -33,6 +47,15 @@ const LibraryHeader = ({ handleMusicFilter, musicFilter, sources }) => {
     localStorage.setItem('libraryLastListView', path);
     navigate(`/library/${path}${urlSearch}`);
   };
+
+  const isSpotify = activeSource === 'spotify';
+  const searchesCatalog = isSpotify && searchScope === SEARCH_SCOPES.catalog;
+  let searchLabel = t('library.header.search-label');
+  if (isSpotify) {
+    searchLabel = searchesCatalog
+      ? t('library.header.search-catalog-label')
+      : t('library.header.search-library-label');
+  }
 
   const iconLabel = showSearchInput
     ? t('library.header.search-hide')
@@ -101,15 +124,34 @@ const LibraryHeader = ({ handleMusicFilter, musicFilter, sources }) => {
           ))}
         </Tabs>
       }
+      {showSearchInput && isSpotify &&
+        <ToggleButtonGroup
+          aria-label={t('library.header.search-scope-label')}
+          exclusive
+          fullWidth
+          onChange={(_event, value) => {
+            // Clicking the selected button again would clear the selection
+            if (value) handleSearchScope(value);
+          }}
+          size="small"
+          sx={{ marginTop: 1 }}
+          value={searchScope}
+        >
+          <ToggleButton value={SEARCH_SCOPES.library}>
+            {t('library.header.search-scope-library')}
+          </ToggleButton>
+          <ToggleButton value={SEARCH_SCOPES.catalog}>
+            {t('library.header.search-scope-catalog')}
+          </ToggleButton>
+        </ToggleButtonGroup>
+      }
       {showSearchInput &&
         <TextField
           autoFocus
           focused
           fullWidth
           id="library-search"
-          label={activeSource === 'spotify'
-            ? t('library.header.search-spotify-label')
-            : t('library.header.search-label')}
+          label={searchLabel}
           onChange={handleMusicFilter}
           size="small"
           sx={{ marginTop: 1 }}
