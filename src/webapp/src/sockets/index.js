@@ -17,6 +17,12 @@ const RECONNECT_MAX_MS = 30000;
 // Phones and sleeping laptops drop connections without telling the page: after this long
 // in the background, the connection is reopened when the page is shown again
 const STALE_AFTER_HIDDEN_MS = 10000;
+// A connection attempt that has not opened after this long is given up and retried
+const CONNECT_TIMEOUT_MS = 10000;
+// The box publishes regularly (e.g. the CPU temperature every few seconds): a visible page that
+// hears nothing for this long reconnects, as its connection is broken without the page knowing
+const SILENT_AFTER_MS = 60000;
+const WATCHDOG_INTERVAL_MS = 15000;
 
 let eventSocket = null;
 let reconnectTimer = null;
@@ -24,6 +30,8 @@ let reconnectDelay = RECONNECT_MIN_MS;
 const eventListeners = new Set();
 let hiddenSince = null;
 let lifecycleListening = false;
+let lastMessageAt = 0;
+let watchdogTimer = null;
 
 const currentTopics = () => (
   new Set(
@@ -81,6 +89,21 @@ function scheduleReconnect() {
   reconnectDelay = Math.min(reconnectDelay * 2, RECONNECT_MAX_MS);
 }
 
+// Detach a connection from the page and close it: nothing it does later reaches the page,
+// even if the browser keeps it open
+function dropSocket(socket) {
+  socket.onopen = null;
+  socket.onmessage = null;
+  socket.onerror = null;
+  socket.onclose = null;
+  try {
+    socket.close();
+  }
+  catch {
+    // Closing a broken connection may fail; it is detached anyway
+  }
+}
+
 function connectEventSocket() {
   if (
     eventListeners.size === 0 ||
@@ -92,16 +115,26 @@ function connectEventSocket() {
   const socket = new WebSocket(eventSocketUrl());
   eventSocket = socket;
 
+  setTimeout(() => {
+    if (eventSocket === socket && socket.readyState === 0) {
+      eventSocket = null;
+      dropSocket(socket);
+      scheduleReconnect();
+    }
+  }, CONNECT_TIMEOUT_MS);
+
   socket.onopen = () => {
     if (eventSocket !== socket) {
       return;
     }
     reconnectDelay = RECONNECT_MIN_MS;
+    lastMessageAt = Date.now();
     sendSubscription('subscribe', Array.from(currentTopics()));
   };
 
   socket.onmessage = ({ data }) => {
     if (eventSocket === socket) {
+      lastMessageAt = Date.now();
       dispatchEvent(data);
     }
   };
@@ -134,10 +167,34 @@ function reconnectNow() {
   if (eventSocket !== null) {
     const socket = eventSocket;
     eventSocket = null;
-    socket.close();
+    dropSocket(socket);
   }
   connectEventSocket();
 }
+
+const checkSilence = () => {
+  if (
+    eventSocket !== null &&
+    eventSocket.readyState === 1 &&
+    document.visibilityState !== 'hidden' &&
+    Date.now() - lastMessageAt >= SILENT_AFTER_MS
+  ) {
+    reconnectNow();
+  }
+};
+
+const startWatchdog = () => {
+  if (watchdogTimer === null && typeof document !== 'undefined') {
+    watchdogTimer = setInterval(checkSilence, WATCHDOG_INTERVAL_MS);
+  }
+};
+
+const stopWatchdog = () => {
+  if (watchdogTimer !== null) {
+    clearInterval(watchdogTimer);
+    watchdogTimer = null;
+  }
+};
 
 const handleVisibilityChange = () => {
   if (document.visibilityState === 'hidden') {
@@ -165,6 +222,7 @@ const initSockets = ({ setState, events = [] }) => {
   const listener = { setState, events: [...events] };
   eventListeners.add(listener);
   listenToPageLifecycle();
+  startWatchdog();
   const addedTopics = events.filter(topic => !previousTopics.has(topic));
 
   connectEventSocket();
@@ -177,6 +235,7 @@ const initSockets = ({ setState, events = [] }) => {
     sendSubscription('unsubscribe', removedTopics);
 
     if (eventListeners.size === 0) {
+      stopWatchdog();
       if (reconnectTimer !== null) {
         clearTimeout(reconnectTimer);
         reconnectTimer = null;
@@ -184,7 +243,7 @@ const initSockets = ({ setState, events = [] }) => {
       if (eventSocket !== null) {
         const socket = eventSocket;
         eventSocket = null;
-        socket.close();
+        dropSocket(socket);
       }
     }
   };

@@ -227,14 +227,57 @@ describe('initSockets', () => {
     second.open();
     expect(second.sent).toEqual([{ type: 'subscribe', topics: ['rfid'] }]);
 
-    // Events from the closed connection are ignored
-    const setState = vi.fn();
+    // The replaced connection is detached: nothing it receives reaches the page
+    expect(first.onmessage).toBeNull();
+    expect(first.onopen).toBeNull();
+
     cleanup();
-    const cleanupAgain = initSockets({ events: ['rfid'], setState });
-    FakeWebSocket.instances.at(-1).open();
-    first.onmessage({ data: JSON.stringify({ type: 'event', topic: 'rfid.card_id', data: 'old' }) });
-    expect(setState).not.toHaveBeenCalled();
-    cleanupAgain();
+    setVisibility('visible');
+  });
+
+  test('gives up a connection attempt that does not open and retries', () => {
+    const cleanup = initSockets({ events: ['core'], setState: vi.fn() });
+    const stuck = FakeWebSocket.instances[0];
+
+    vi.advanceTimersByTime(10000);
+    expect(stuck.readyState).toBe(3);
+    expect(stuck.onmessage).toBeNull();
+    vi.advanceTimersByTime(1000);
+    expect(FakeWebSocket.instances).toHaveLength(2);
+
+    FakeWebSocket.instances[1].open();
+    expect(FakeWebSocket.instances[1].sent).toEqual([{ type: 'subscribe', topics: ['core'] }]);
+    cleanup();
+  });
+
+  test('reconnects a visible page that hears nothing for a minute', () => {
+    const setState = vi.fn();
+    setVisibility('visible');
+    const cleanup = initSockets({ events: ['host'], setState });
+    const first = FakeWebSocket.instances[0];
+    first.open();
+
+    // Regular messages keep the connection
+    for (let i = 0; i < 8; i += 1) {
+      vi.advanceTimersByTime(15000);
+      first.message({ type: 'event', topic: 'host.temperature.cpu', data: '45' });
+    }
+    expect(FakeWebSocket.instances).toHaveLength(1);
+
+    // A minute of silence: the connection is replaced at the next check
+    vi.advanceTimersByTime(60000);
+    expect(first.readyState).toBe(3);
+    expect(FakeWebSocket.instances).toHaveLength(2);
+    cleanup();
+  });
+
+  test('a hidden page keeps a silent connection', () => {
+    const cleanup = initSockets({ events: ['host'], setState: vi.fn() });
+    FakeWebSocket.instances[0].open();
+    setVisibility('hidden');
+    vi.advanceTimersByTime(120000);
+    expect(FakeWebSocket.instances).toHaveLength(1);
+    cleanup();
     setVisibility('visible');
   });
 
@@ -250,8 +293,9 @@ describe('initSockets', () => {
     FakeWebSocket.instances[1].open();
     window.dispatchEvent(new Event('online'));
     expect(FakeWebSocket.instances).toHaveLength(3);
+    FakeWebSocket.instances[2].open();
     // The pending retry was cancelled: no extra connection later
-    vi.advanceTimersByTime(60000);
+    vi.advanceTimersByTime(30000);
     expect(FakeWebSocket.instances).toHaveLength(3);
 
     cleanup();
