@@ -14,11 +14,12 @@ import AlbumListItem from './albums/album-list/album-list-item';
 import SongListItem from './albums/song-list/song-list-item';
 import SectionLabel from './section-label';
 
-const ALL_SEARCH_TYPES = 'track,album,playlist,show,audiobook';
-// Each Spotify library view searches the catalog for its own type only
+const ALL_SEARCH_TYPES = 'track,album,artist,playlist,show,audiobook';
+// Each Spotify library view searches the catalog for its own type only. Artists have no
+// library view of their own: they are found with albums, and play like them.
 const VIEW_SEARCH_TYPES = {
   songs: 'track',
-  albums: 'album',
+  albums: 'artist,album',
   playlists: 'playlist',
   podcasts: 'show',
   audiobooks: 'audiobook',
@@ -49,6 +50,7 @@ const toItem = ({ uri, name, artists = [], cover_url, tracks_available }) => ({
 
 const groupResults = (results) => ({
   tracks: results.filter(({ type }) => type === 'track').map(toSong),
+  artists: results.filter(({ type }) => type === 'artist').map(toItem),
   albums: results.filter(({ type }) => type === 'album').map(toItem),
   playlists: results.filter(({ type }) => type === 'playlist').map(toItem),
   podcasts: results.filter(({ type }) => type === 'show').map(toItem),
@@ -56,7 +58,13 @@ const groupResults = (results) => ({
 });
 
 // Item sections below the songs, with the library view their items open in
-const ITEM_SECTIONS = ['albums', 'playlists', 'podcasts', 'audiobooks'];
+const ITEM_SECTIONS = {
+  artists: 'albums',
+  albums: 'albums',
+  playlists: 'playlists',
+  podcasts: 'podcasts',
+  audiobooks: 'audiobooks',
+};
 
 const Section = ({ kind, title, children }) => (
   <Box component="section" sx={{ width: '100%' }}>
@@ -126,9 +134,9 @@ const SpotifyCatalog = ({ isSelecting, query, registerMusicToCard, view }) => {
           ))}
         </Section>
       }
-      {ITEM_SECTIONS.filter((view) => grouped[view].length > 0).map((view) => (
-        <Section key={view} kind={view} title={t(`library.spotify.${view}`)}>
-          {grouped[view].map((item) => (
+      {Object.entries(ITEM_SECTIONS).filter(([section]) => grouped[section].length > 0).map(([section, view]) => (
+        <Section key={section} kind={section} title={t(`library.spotify.${section}`)}>
+          {grouped[section].map((item) => (
             <AlbumListItem key={item.content_uri} view={view} {...item} />
           ))}
         </Section>

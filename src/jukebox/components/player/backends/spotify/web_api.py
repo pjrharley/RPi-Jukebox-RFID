@@ -256,6 +256,9 @@ class SpotifyWebApi:
         content_type, content_id = uri_utils.parse_uri(content_uri)
         if content_type == 'collection':
             return self.list_saved_tracks()
+        if content_type == 'artist':
+            # Spotify refuses an artist's top tracks to Development Mode apps (403)
+            return []
         if content_type not in ('album', 'playlist', 'show'):
             raise ValueError(f"Cannot list tracks of Spotify {content_type} '{content_uri}'")
         if content_type == 'playlist' and self._is_known_unshared(content_id):
@@ -326,7 +329,7 @@ class SpotifyWebApi:
         """Search Spotify, returning a flat list of Web App friendly items.
 
         :param query: Free-text search query
-        :param types: Comma-separated Spotify object types
+        :param types: Comma-separated Spotify object types (track, album, artist, playlist, show, audiobook)
         :param limit: Max items per type (clamped to ``MAX_SEARCH_LIMIT``)
         :return: list of dicts ``{uri, type, name, artists, album, cover_url, duration_ms}``
         """
@@ -365,6 +368,7 @@ class SpotifyWebApi:
             'track': lambda: shape_search_track(self._client.track(uri_id)),
             'album': lambda: shape_search_album(self._client.album(uri_id)),
             'playlist': lambda: shape_search_playlist(self._client.playlist(uri_id, fields='uri,name,owner,images')),
+            'artist': lambda: shape_search_artist(self._client.artist(uri_id)),
             'show': lambda: shape_search_show(self._client.show(uri_id, market='from_token')),
             'episode': lambda: shape_search_episode(self._client.episode(uri_id, market='from_token')),
         }
@@ -541,6 +545,24 @@ def shape_search_album(item: dict) -> dict:
     }
 
 
+def shape_search_artist(item: dict) -> dict:
+    """Shape a Spotify artist object into a search result.
+
+    An artist plays as a context of its own, like an album. Its tracks cannot be listed:
+    Spotify refuses an artist's top tracks to Development Mode apps.
+    """
+    return {
+        'uri': item.get('uri'),
+        'type': 'artist',
+        'name': item.get('name'),
+        'artists': [item['name']] if item.get('name') else [],
+        'album': None,
+        'cover_url': first_image_url(item.get('images')),
+        'duration_ms': None,
+        'tracks_available': False,
+    }
+
+
 def shape_search_playlist(item: dict, user_id: str = None) -> dict:
     """Shape a Spotify playlist object into a search result."""
     owner = item.get('owner') or {}
@@ -599,6 +621,7 @@ def flatten_search(raw: dict, user_id: str = None) -> list:
     shapers = {
         'tracks': shape_search_track,
         'albums': shape_search_album,
+        'artists': shape_search_artist,
         'playlists': lambda item: shape_search_playlist(item, user_id),
         'shows': shape_search_show,
         'audiobooks': shape_search_audiobook,

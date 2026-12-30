@@ -405,3 +405,30 @@ def test_playlists_known_as_unshared_are_not_requested():
 
     assert api.list_tracks('spotify:playlist:theirs') == []
     client.playlist_items.assert_not_called()
+
+
+ARTIST = {'uri': 'spotify:artist:R', 'id': 'R', 'name': 'Iron Maiden', 'images': [{'url': 'artist-cover'}]}
+
+
+def test_search_finds_artists_without_track_lists():
+    client = Mock()
+    client.search.return_value = {'artists': {'items': [ARTIST, None]}}
+
+    results = connected_api(client).search('iron maiden', types='artist')
+
+    assert client.search.call_args.kwargs['type'] == 'artist'
+    assert results == [{
+        'uri': 'spotify:artist:R', 'type': 'artist', 'name': 'Iron Maiden', 'artists': ['Iron Maiden'],
+        'album': None, 'cover_url': 'artist-cover', 'duration_ms': None, 'tracks_available': False,
+    }]
+
+
+def test_artists_have_a_cover_but_no_track_list():
+    client = Mock()
+    client.artist.return_value = ARTIST
+    api = connected_api(client)
+
+    assert api.get_metadata('spotify:artist:R')['cover_url'] == 'artist-cover'
+    # Spotify refuses an artist's top tracks to Development Mode apps
+    assert api.list_tracks('spotify:artist:R') == []
+    client.artist_top_tracks.assert_not_called()

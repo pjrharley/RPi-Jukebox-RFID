@@ -268,6 +268,15 @@ async function mockBackend(
         },
         {
           album: null,
+          artists: ['Daft Punk'],
+          cover_url: null,
+          name: 'Daft Punk',
+          tracks_available: false,
+          type: 'artist',
+          uri: 'spotify:artist:4tZwfgrHOc3mvqYlEYSvVi',
+        },
+        {
+          album: null,
           artists: ['Someone'],
           cover_url: null,
           name: 'Daft Punk Mix',
@@ -293,8 +302,12 @@ async function mockBackend(
         },
       ].filter(({ type }) => (
         // Like Spotify, only return the requested types
-        (payload.kwargs?.types || 'track,album,playlist,show,audiobook').split(',').includes(type)
+        (payload.kwargs?.types || 'track,album,artist,playlist,show,audiobook').split(',').includes(type)
       ));
+    }
+    if (key === 'list_songs_by_artist_and_album' && payload.kwargs.content_uri?.startsWith('spotify:artist:')) {
+      // Spotify refuses an artist's top tracks to the app
+      result = [];
     }
     if (key === 'list_songs_by_artist_and_album' && payload.kwargs.content_uri === 'spotify:playlist:theirs') {
       result = [];
@@ -668,7 +681,7 @@ test('Spotify search assigns provider-aware album cards', async ({ page }) => {
   await page.keyboard.press('Enter');
   await expect.poll(() => (
     rpcCalls.find(call => call.method === 'search')?.kwargs
-  )).toEqual({ query: 'discovery', types: 'track,album,playlist,show,audiobook' });
+  )).toEqual({ query: 'discovery', types: 'track,album,artist,playlist,show,audiobook' });
 
   await page.getByRole('button', { name: 'Discovery' }).click();
   await expect(page.getByText('Selected album')).toBeVisible();
@@ -728,6 +741,37 @@ test('Spotify tracks have no shuffle setting', async ({ page }) => {
   await expect(page.getByText('Selected song')).toBeVisible();
   await expect(page.getByRole('combobox', { name: 'Shuffle' })).toHaveCount(0);
   expect(rpcCalls.filter(call => call.method === 'get_content_settings')).toEqual([]);
+});
+
+test('Spotify artists are found with albums and assigned like them', async ({ page }) => {
+  const consoleErrors = collectConsoleErrors(page);
+  const { rpcCalls } = await mockBackend(page, { spotify: true });
+  const searches = () => rpcCalls.filter(call => call.method === 'search').map(call => call.kwargs);
+
+  // Library: the Albums tab finds artists too, listed first
+  await page.goto('/#/library/spotify/albums');
+  await page.getByRole('button', { name: 'Show search' }).click();
+  await page.getByRole('button', { name: 'All of Spotify' }).click();
+  await page.getByRole('textbox', { name: 'Search all of Spotify' }).fill('daft');
+  await expect(page.getByRole('heading', { name: 'Artists' })).toBeVisible();
+  await expect.poll(searches).toEqual([{ query: 'daft', types: 'artist,album' }]);
+  await page.getByRole('button', { name: /^Daft Punk/ }).click();
+  await expect(page.getByText("Spotify doesn't share an artist's top tracks with this app.", { exact: false })).toBeVisible();
+
+  // Card editor: an artist is assigned like an album, with its shuffle setting
+  await page.goto('/#/cards/0001234567/edit');
+  await page.getByLabel('Actions').selectOption('play_music');
+  await page.getByRole('textbox', { name: 'Search Spotify' }).fill('daft');
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('button', { name: 'Daft Punk', exact: true }).getByText('Artist')).toBeVisible();
+  await page.getByRole('button', { name: 'Daft Punk', exact: true }).click();
+  await expect(page.getByText('Selected album')).toBeVisible();
+  await expect(page.getByRole('combobox', { name: 'Shuffle' })).toBeVisible();
+  await page.getByRole('button', { name: 'Save' }).click();
+  await expect.poll(() => (
+    rpcCalls.find(call => call.plugin === 'register_card')?.kwargs.args
+  )).toEqual(['Daft Punk', 'Daft Punk', 'spotify:artist:4tZwfgrHOc3mvqYlEYSvVi', 'spotify']);
+  expect(consoleErrors).toEqual([]);
 });
 
 test('Spotify search results keep their type chips in view', async ({ page }) => {
@@ -816,7 +860,7 @@ test('Spotify search covers the library or all of Spotify, one type per tab', as
 
   await page.getByRole('tab', { name: 'Albums' }).click();
   await page.getByRole('button', { name: /Discovery/ }).click();
-  expect(searches().map(({ types }) => types)).toEqual(['playlist', 'track', 'album']);
+  expect(searches().map(({ types }) => types)).toEqual(['playlist', 'track', 'artist,album']);
   await expect(page).toHaveURL(/#\/library\/spotify\/albums\/Daft%20Punk\/Discovery\?content_uri=spotify%3Aalbum%3A2noRn2Aes5aoNVsU6iWThc/);
   expect(consoleErrors).toEqual([]);
 });

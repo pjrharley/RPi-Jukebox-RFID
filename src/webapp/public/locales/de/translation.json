@@ -72,7 +72,8 @@
               "album": "Album",
               "playlist": "Playlist",
               "show": "Podcast",
-              "audiobook": "Hörbuch"
+              "audiobook": "Hörbuch",
+              "artist": "Künstler"
             }
           },
           "shuffle": {
@@ -263,7 +264,9 @@
       "search-error": "Die Spotify-Suche ist fehlgeschlagen. Prüfe die Verbindung zur Spotify Web API in den Einstellungen.",
       "no-results": "Auf Spotify wurde nichts gefunden.",
       "tracks-not-shared": "Spotify gibt die Titel von Playlists, die dir nicht gehören, nicht frei. Du kannst die Playlist trotzdem abspielen oder einer Karte zuweisen.",
-      "catalog-hint": "Gib mindestens zwei Buchstaben ein, um Spotify zu durchsuchen."
+      "catalog-hint": "Gib mindestens zwei Buchstaben ein, um Spotify zu durchsuchen.",
+      "artists": "Künstler",
+      "artist-tracks-not-shared": "Spotify gibt die Top-Titel eines Künstlers nicht an diese App weiter. Du kannst den Künstler trotzdem abspielen oder einer Karte zuweisen: Es läuft seine Musik, standardmäßig zufällig."
     }
   },
   "navigation": {

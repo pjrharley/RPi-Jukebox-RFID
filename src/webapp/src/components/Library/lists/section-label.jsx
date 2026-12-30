@@ -5,6 +5,7 @@ const COLORS = {
   library: '#1db954',
   songs: '#5aa9f8',
   albums: '#b388f0',
+  artists: '#f26b6b',
   playlists: '#1db954',
   podcasts: '#f59b23',
   audiobooks: '#f573a0',

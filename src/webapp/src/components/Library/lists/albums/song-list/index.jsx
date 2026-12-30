@@ -97,7 +97,9 @@ const SongList = ({
         }
         {!isLoading && !tracksAvailable && songs.length === 0 &&
           <Typography sx={{ padding: '0 16px' }}>
-            {t('library.spotify.tracks-not-shared')}
+            {t(contentUri?.startsWith('spotify:artist:')
+              ? 'library.spotify.artist-tracks-not-shared'
+              : 'library.spotify.tracks-not-shared')}
           </Typography>
         }
         {error &&

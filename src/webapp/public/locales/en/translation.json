@@ -72,7 +72,8 @@
               "album": "Album",
               "playlist": "Playlist",
               "show": "Podcast",
-              "audiobook": "Audiobook"
+              "audiobook": "Audiobook",
+              "artist": "Artist"
             }
           },
           "shuffle": {
@@ -263,7 +264,9 @@
       "search-error": "Spotify search failed. Check the Spotify Web API connection in the settings.",
       "no-results": "Nothing found on Spotify.",
       "tracks-not-shared": "Spotify doesn't share the tracks of playlists you don't own. You can still play this playlist or assign it to a card.",
-      "catalog-hint": "Type at least two letters to search Spotify."
+      "catalog-hint": "Type at least two letters to search Spotify.",
+      "artists": "Artists",
+      "artist-tracks-not-shared": "Spotify doesn't share an artist's top tracks with this app. You can still play the artist or assign it to a card: it plays the artist's music, shuffled by default."
     }
   },
   "navigation": {
