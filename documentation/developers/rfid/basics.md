@@ -56,6 +56,7 @@ rfid:
             enabled: true|false
             card_removal_action:
                 alias: pause
+            card_removal_delay: float|integer
 ```
 
 For each reader, there is an entry `read_XX`.
@@ -82,6 +83,13 @@ Executes the given function on card removal. Only relevant if place_not_swipe is
 
 > [!NOTE]
 > Developer's note: The reason for a unique removal action for all cards is that card triggering and card removal are happening in two separate threads. Removal needs to be in a time-out thread. Thus, we would need to transport information from one thread to another. This can be done of course but is not implemented (yet). Ignoring card removal is much easier and works for now.
+
+### card_removal_delay: float \| integer
+
+Seconds without reading the card before it counts as removed and the card removal action runs.
+Only relevant if place_not_swipe is true. Default: 1. Readers miss a card now and then, for
+example while the Pi is busy copying files. If cards pause by themselves while they lie on the
+reader, a longer delay (e.g. 2.5) rides out such gaps; removing a card then pauses that much later.
 
 ### log_ignored_cards: true \| false
 
