@@ -71,6 +71,8 @@ class SoloistClient:
         self._condition = threading.Condition()
         #: Counts track_changed events, so callers can wait for the next track
         self._track_changes = 0
+        #: Counts changes to the status buffering: Soloist does not always send track_changed for a play
+        self._loads = 0
         self._command_lock = threading.Lock()
         #: Reply to the command in flight: None while waiting, else ('ok', None) or ('error', message)
         self._reply = None
@@ -167,8 +169,14 @@ class SoloistClient:
             self._apply(kind, event)
             self._condition.notify_all()
 
+    def _count_load(self, event: dict):
+        """Count a change to the status buffering: Soloist does not always send track_changed for a play."""
+        if event.get('status') == 'buffering' and self._state.get('status') != 'buffering':
+            self._loads += 1
+
     def _apply(self, kind: str, event: dict):
         state = self._state
+        self._count_load(event)
         if kind == 'auth_state':
             for key in ('logged_in', 'is_active', 'device_name'):
                 if key in event:
@@ -198,6 +206,12 @@ class SoloistClient:
     def track_changes(self) -> int:
         with self._condition:
             return self._track_changes
+
+    @property
+    def loads(self) -> int:
+        """Number of times playback started buffering, as when ``play`` loads new content."""
+        with self._condition:
+            return self._loads
 
     def wait_for(self, predicate, timeout: float) -> bool:
         """Wait until ``predicate(state)`` is true for the cached state, at most ``timeout`` seconds."""

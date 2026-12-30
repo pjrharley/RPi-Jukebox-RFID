@@ -64,6 +64,7 @@ class ScriptedClient:
         self.state = copy.deepcopy(state if state is not None else ACTIVE)
         self.connected = connected
         self.track_changes = 0
+        self.loads = 0
         self.commands = []
         #: Maps a command name to a function(client, fields) run when the command is sent
         self.effects = {}
@@ -168,6 +169,73 @@ def test_load_plays_uri():
     engine = make_engine()
     engine.load('spotify:album:A')
     assert engine.client.commands == [('play', {'uri': 'spotify:album:A'})]
+
+
+def buffers_then_plays(item):
+    """Effect of a ``play`` that loads ``item`` without track_changed, as Soloist often does."""
+    def effect(client, fields):
+        client.state.update(status='playing', item=item, available_actions={'seek': {}})
+        client.loads += 1
+    return effect
+
+
+def sets_shuffle(client, fields):
+    client.state.setdefault('options', {})['shuffle'] = fields['enabled']
+
+
+def test_load_sets_shuffle_before_play():
+    engine = make_engine()
+    engine.client.effects['play'] = buffers_then_plays(TRACK)
+    engine.client.effects['set_shuffle'] = sets_shuffle
+
+    engine.load('spotify:album:A', shuffle=False)
+
+    # Set before play, so a shuffled context starts on a random track
+    assert engine.client.commands == [('set_shuffle', {'enabled': False}), ('play', {'uri': 'spotify:album:A'})]
+
+
+def test_load_sets_shuffle_again_if_it_did_not_stick():
+    engine = make_engine()
+    engine.client.effects['play'] = buffers_then_plays(TRACK)
+
+    engine.load('spotify:album:A', shuffle=False)
+
+    assert engine.client.commands == [
+        ('set_shuffle', {'enabled': False}),
+        ('play', {'uri': 'spotify:album:A'}),
+        ('set_shuffle', {'enabled': False}),
+    ]
+
+
+def test_load_plays_even_if_shuffle_is_refused_before_play():
+    engine = make_engine()
+
+    def refuse(client, fields):
+        if not any(name == 'play' for name, _ in client.commands):
+            raise SoloistError('not active')
+        sets_shuffle(client, fields)
+    engine.client.effects['set_shuffle'] = refuse
+    engine.client.effects['play'] = buffers_then_plays(TRACK)
+    engine.client.state['options']['shuffle'] = False
+
+    engine.load('spotify:playlist:P', shuffle=True)
+
+    assert [name for name, _ in engine.client.commands] == ['set_shuffle', 'play', 'set_shuffle']
+    assert engine.client.state['options']['shuffle'] is True
+
+
+def test_resume_waits_for_a_load_without_track_changed():
+    engine = make_engine()
+
+    def effect(client, fields):
+        client.state.update(status='playing', item=EPISODE, available_actions={'seek': {}},
+                            position={'position_ms': 0, 'timestamp_ms': 0, 'speed': 0})
+        client.loads += 1
+    engine.client.effects['play'] = effect
+
+    engine.load('spotify:episode:EP', position_ms=61000)
+
+    assert engine.client.commands == [('play', {'uri': 'spotify:episode:EP'}), ('seek', {'position_ms': 61000})]
 
 
 def test_resume_seeks_when_spotify_starts_elsewhere():

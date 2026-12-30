@@ -74,6 +74,14 @@
               "show": "Podcast",
               "audiobook": "Audiobook"
             }
+          },
+          "shuffle": {
+            "label": "Shuffle",
+            "default-on": "Default: shuffled",
+            "default-off": "Default: in order",
+            "on": "Always shuffle",
+            "off": "Never shuffle",
+            "helper": "Applies to this album or playlist on every card and in the library."
           }
         },
         "audio": {

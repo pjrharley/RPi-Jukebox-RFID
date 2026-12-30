@@ -19,12 +19,15 @@ import { usePlayerBackends } from '../../../../../utils/player-backends';
 import SelectedAlbum from './selected-album';
 import SelectedFolder from './selected-folder';
 import SelectedSingle from './selected-single';
+import ShuffleSetting from './shuffle-setting';
 import SpotifySearch from './spotify-search';
 
 const SelectPlayMusic = ({
   actionData,
   cardId,
   handleActionDataChange,
+  contentSettings,
+  setContentSettings,
 }) => {
   const { t } = useTranslation();
   const navigate = useNavigate();
@@ -59,6 +62,16 @@ const SelectPlayMusic = ({
         {command === 'play_folder' && <SelectedFolder values={values} />}
         {command === 'play_single' && <SelectedSingle values={values} />}
       </Grid>
+
+      {/* Shuffle is a setting of the album or playlist (Spotify only for now) */}
+      {command === 'play_album' && values[3] === 'spotify' && values[2] && setContentSettings &&
+        <ShuffleSetting
+          contentUri={values[2]}
+          onChange={setContentSettings}
+          pending={contentSettings}
+          provider={values[3]}
+        />
+      }
 
       <Grid size={12} sx={{ display: 'flex', justifyContent: 'center' }}>
         <Button

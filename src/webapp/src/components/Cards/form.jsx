@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import {
@@ -31,6 +32,8 @@ const CardsForm = ({
   setActionData,
 }) => {
   const { t } = useTranslation();
+  // Unsaved change of the selected content's settings (shuffle), saved with the card
+  const [contentSettings, setContentSettings] = useState(null);
 
   return (
     <>
@@ -58,11 +61,14 @@ const CardsForm = ({
                       actionData={actionData}
                       setActionData={setActionData}
                       cardId={cardId}
+                      contentSettings={contentSettings}
+                      setContentSettings={setContentSettings}
                     />
                   </Grid>
                   <ActionsControls
                     actionData={actionData}
                     cardId={cardId}
+                    contentSettings={contentSettings}
                   />
                 </>
               }

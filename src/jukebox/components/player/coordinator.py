@@ -290,6 +290,26 @@ class PlayerCoordinator:
             return self._call_backend(backend, 'play_album', *args)
 
     @plugs.tag
+    def get_content_settings(self, content_uri: str, provider=None):
+        """Return the playback settings of an album or playlist (currently: shuffle).
+
+        :return: ``{shuffle, defaults: {shuffle}, supported: [...]}``, see the backend
+        """
+        return self._call_named(self._content_backend_name(provider), 'get_content_settings', content_uri)
+
+    @plugs.tag
+    def set_content_settings(self, content_uri: str, provider=None, shuffle=None):
+        """Set the playback settings of an album or playlist.
+
+        Settings belong to the content: every card for it and playing it from the Web App use them.
+
+        :param shuffle: True or False, or None to use the default for the content type
+        :return: The settings as :meth:`get_content_settings` returns them
+        """
+        return self._call_named(self._content_backend_name(provider), 'set_content_settings',
+                                content_uri, shuffle=shuffle)
+
+    @plugs.tag
     def queue_load(self, folder):
         return self._call_default('queue_load', folder)
 

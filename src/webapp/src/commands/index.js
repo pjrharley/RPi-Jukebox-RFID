@@ -114,6 +114,19 @@ const commands = {
     method: 'search',
     argKeys: ['query', 'types', 'limit'],
   },
+  // Playback settings of an album or playlist (shuffle), shared by every card for it
+  getContentSettings: {
+    _package: 'player',
+    plugin: 'ctrl',
+    method: 'get_content_settings',
+    argKeys: ['content_uri', 'provider'],
+  },
+  setContentSettings: {
+    _package: 'player',
+    plugin: 'ctrl',
+    method: 'set_content_settings',
+    argKeys: ['content_uri', 'provider', 'shuffle'],
+  },
 
   // Player Actions
   play: {

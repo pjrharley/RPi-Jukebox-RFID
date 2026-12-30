@@ -109,7 +109,7 @@ Topics marked _in progress_ are already in the process of implementation by comm
   - [ ] Resume: Save and restore position (how interact with shuffle?)
   - [ ] Repeat Playlist
   - [ ] Repeat Song
-  - [ ] Shuffle
+  - [ ] Shuffle: done for Spotify (per album or playlist, `player.content_defaults`), open for MPD folders
 
 ### MPD Player
 

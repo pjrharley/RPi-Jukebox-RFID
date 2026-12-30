@@ -119,6 +119,17 @@ def test_state_cache_follows_events(server, client):
     assert client.track_changes == 1
 
 
+def test_loads_count_each_start_of_buffering(server, client):
+    # Soloist does not always send track_changed when play loads content, but always buffers
+    server.broadcast({'type': 'playback_changed', 'status': 'buffering'})
+    server.broadcast({'type': 'playback_state', 'status': 'buffering'})
+    server.broadcast({'type': 'playback_state', 'status': 'playing'})
+    server.broadcast({'type': 'playback_state', 'status': 'buffering'})
+
+    assert client.wait_for(lambda state: client.loads == 2, 5)
+    assert client.track_changes == 0
+
+
 def test_logout_clears_playback_state(server, client):
     server.broadcast({'type': 'auth_state', 'logged_in': False, 'is_active': False, 'device_name': 'Test Speaker'})
 

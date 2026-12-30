@@ -210,11 +210,45 @@ Spotify content is assigned to cards like local music:
   all of them, use **Liked Songs** at the top of the playlists. The **Podcasts** and
   **Audiobooks** tabs list the shows and audiobooks you saved in Spotify; assign a whole one, or a
   single episode or chapter.
-* **By search:** in the Web App library, open the **Spotify** source and search. Besides your
-  matching saved items, this finds songs, albums, playlists, podcasts and audiobooks in the whole
-  Spotify catalog. Select a song to play it, or any other result to see its tracks, episodes or
-  chapters. In the card editor, choose **Play music** and use **Search Spotify** to assign search
-  results directly.
+* **By search:** in the Web App library, open the **Spotify** source and the search. Choose
+  **Your library** to filter your saved items, or **All of Spotify** to search the whole Spotify
+  catalog for the type of the selected tab: albums on **Albums**, playlists on **Playlists**,
+  songs on **Songs**, and so on. Select a song to play it, or any other result to see its tracks,
+  episodes or chapters. In the card editor, choose **Play music** and use **Search Spotify** to
+  search all types at once and assign a result directly.
+
+### Albums play in order, playlists shuffled
+
+When Spotify content starts, from a card or the Web App, the Jukebox sets the shuffle mode for it:
+
+| Content | Default |
+| --- | --- |
+| Albums | In order |
+| Playlists, Liked Songs, artists | Shuffled |
+| Podcasts and audiobooks | Never shuffled (they continue where they stopped) |
+| Single songs | Shuffle stays as it is |
+
+To change it for one album or playlist, open a card for it in the card editor and choose
+**Shuffle**: **Always shuffle**, **Never shuffle**, or the default. The setting is saved with the
+card, but belongs to the album or playlist: every card for it, and playing it from the library,
+use it. The settings are kept in `shared/settings/content_settings.yaml`.
+
+The shuffle button in the player changes only what is playing now; the next swipe of the card
+starts with the album's own setting again.
+
+To change the defaults, set them in `shared/settings/jukebox.yaml` (`true` = shuffled,
+`false` = in order, `null` = leave shuffle as it is) and restart the Jukebox:
+
+```yaml
+player:
+  content_defaults:
+    shuffle:
+      album: false
+      playlist: true
+      artist: true
+      # Liked Songs
+      collection: true
+```
 
 ### Podcasts and audiobooks continue where they stopped
 

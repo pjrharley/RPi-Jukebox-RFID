@@ -17,6 +17,8 @@ const ControlsSelector = ({
   actionData,
   setActionData,
   cardId,
+  contentSettings,
+  setContentSettings,
 }) => {
   const { t } = useTranslation();
 
@@ -65,7 +67,9 @@ const ControlsSelector = ({
           <SelectPlayMusic
             actionData={actionData}
             cardId={cardId}
+            contentSettings={contentSettings}
             handleActionDataChange={handleActionDataChange}
+            setContentSettings={setContentSettings}
           />
         }
 

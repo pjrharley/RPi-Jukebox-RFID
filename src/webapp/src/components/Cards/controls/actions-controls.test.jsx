@@ -55,3 +55,60 @@ test('saving a legacy timer card submits restart=true', async () => {
     });
   });
 });
+
+const renderSpotifyAlbumCard = (contentSettings) => render(
+  <MemoryRouter initialEntries={['/cards/123/edit']}>
+    <Routes>
+      <Route
+        path="/cards/:cardId/edit"
+        element={
+          <ActionsControls
+            actionData={{
+              action: 'play_music',
+              command: {
+                name: 'play_album',
+                args: {
+                  albumartist: 'Band',
+                  album: 'Album',
+                  content_uri: 'spotify:album:A',
+                  provider: 'spotify',
+                },
+              },
+            }}
+            cardId="123"
+            contentSettings={contentSettings}
+          />
+        }
+      />
+      <Route path="/cards" element={<div>Cards</div>} />
+    </Routes>
+  </MemoryRouter>,
+);
+
+test('saving a card also saves the changed shuffle setting of its album', async () => {
+  request.mockClear();
+  const user = userEvent.setup();
+  renderSpotifyAlbumCard({ content_uri: 'spotify:album:A', provider: 'spotify', shuffle: true });
+
+  await user.click(screen.getByRole('button', { name: 'Save' }));
+
+  await waitFor(() => {
+    expect(request.mock.calls.map(([command]) => command)).toEqual(['registerCard', 'setContentSettings']);
+  });
+  expect(request).toHaveBeenLastCalledWith('setContentSettings', {
+    content_uri: 'spotify:album:A',
+    provider: 'spotify',
+    shuffle: true,
+  });
+});
+
+test('a shuffle setting of other content is not saved with the card', async () => {
+  request.mockClear();
+  const user = userEvent.setup();
+  renderSpotifyAlbumCard({ content_uri: 'spotify:album:OTHER', provider: 'spotify', shuffle: true });
+
+  await user.click(screen.getByRole('button', { name: 'Save' }));
+
+  await waitFor(() => expect(request).toHaveBeenCalledWith('registerCard', expect.anything()));
+  expect(request.mock.calls.map(([command]) => command)).toEqual(['registerCard']);
+});

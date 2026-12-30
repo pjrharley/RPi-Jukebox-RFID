@@ -54,7 +54,7 @@ Connect detection, status mapping, library and Web API. Playback goes through a
 | Engine method | Meaning |
 | --- | --- |
 | `status()` | `EngineState` (`state` `play`/`pause`/`stop`, shuffle, repeat, `context_uri`, `TrackInfo` with positions in ms), or `None` without a Spotify session |
-| `load(uri, position_ms=None, skip_to_uri=None)` | Start a URI, optionally at a track within the context and a position (resume) |
+| `load(uri, position_ms=None, skip_to_uri=None, shuffle=None)` | Start a URI, optionally at a track within the context and a position (resume), shuffled (`True`), in order (`False`) or with the shuffle mode unchanged (`None`) |
 | `resume`, `pause`, `toggle`, `stop`, `next`, `prev`, `seek(ms)` | Transport |
 | `get_volume`, `set_volume` | Engine volume in percent |
 | `set_shuffle(enabled)`, `set_repeat(context, track)` | Playback modes |
@@ -114,6 +114,32 @@ Spotify's own resume points (`resume_point`) would need the `user-read-playback-
 go-librespot to report progress, so they are not used to choose the position. Soloist does start
 episodes at Spotify's resume point; the saved position wins when they differ by more than 3 s.
 
+## Shuffle per album or playlist
+
+Shuffle is set when content starts, from a setting of the content itself, following Version 2's
+per-folder `folder.conf`. `SpotifyBackend._shuffle_for()` decides the `shuffle` passed to
+`engine.load()`:
+
+1. Shows and episodes (podcasts, audiobooks): `False`, so resuming is not mixed with shuffle.
+2. Tracks: `None`, the mode stays as it is.
+3. Albums, playlists, artists and Liked Songs (`SHUFFLE_TYPES`): the content's own setting, else
+   the default for its type from `player.content_defaults.shuffle` (built-in `DEFAULT_SHUFFLE`:
+   albums `False`, the others `True`). `null` in the configuration means `None`.
+
+The settings are kept by `components.player.content_settings.ContentSettingsStore` in
+`player.content_settings_file` (`shared/settings/content_settings.yaml`), grouped by provider and
+keyed by the normalized content URI, so MPD folders can use the same store later. The RPCs are
+provider-neutral, on `player.ctrl`:
+
+| RPC | Result |
+| --- | --- |
+| `get_content_settings(content_uri, provider)` | `{shuffle, defaults: {shuffle}, supported: [...]}`: `shuffle` is `None` without a setting of its own |
+| `set_content_settings(content_uri, provider, shuffle)` | The same; `shuffle=None` removes the setting |
+
+Backends without content settings (MPD) raise `NotImplementedError`. The card editor shows the
+setting for Spotify `play_album` content and saves it after the card. The `shuffle` RPC (the
+player's shuffle button) changes only the current session, never the stored setting.
+
 ## Spotify Connect
 
 Both engines are Spotify Connect devices, so playback can be started from any Spotify app.
@@ -155,7 +181,8 @@ The Web App shows the Spotify settings and the card editor search only if
 ## Configuration
 
 Non-secret settings live in the `spotify:` block of `jukebox.yaml` (enable flag, engine, Soloist and
-go-librespot addresses, Soloist service units and file locations, poll interval, resume file, Web API redirect port and token cache file). The Web API client id is
+go-librespot addresses, Soloist service units and file locations, poll interval, resume file, Web API redirect port and token cache file).
+The shuffle defaults and the content settings file are in the provider-neutral `player:` block. The Web API client id is
 kept in `shared/settings/spotify.yaml`, loaded through its own `cfghandler` handler like the card
 database. PKCE needs no client secret. The token cache is
 `shared/settings/spotify-token.json`.
@@ -204,7 +231,7 @@ position is interpolated as `position_ms + (now - timestamp_ms) * speed`. Replie
 
 | Engine call | Soloist command |
 | --- | --- |
-| `load(uri)` | `play` with `uri` (activates Soloist) |
+| `load(uri, shuffle)` | `set_shuffle`, then `play` with `uri` (activates Soloist); `set_shuffle` again if the mode did not stick |
 | `resume`, `pause` | `play` without `uri`, `pause` |
 | `toggle` | `pause` or `play`, from the cached state |
 | `stop` | `pause`, only if Soloist is active and playing |
@@ -219,10 +246,17 @@ Behaviour verified against Soloist 1.4.0.23 that the engine relies on:
 * `play` accepts track, album, playlist, episode, show and artist URIs, `spotify:audiobook:`
   URIs are rejected (audiobooks play as `spotify:show:` URIs). An episode URI is a context of
   its own: `skip_next` pauses at its end.
-* Right after `play`, a stale `playing` event arrives before `track_changed`, `buffering` and
-  `playing`. `seek` is refused (`seek_to_restricted`) until the new item is loaded, about a
-  second later. Resuming therefore waits for `track_changed` and `seek` in
-  `available_actions`, and seeks only if Spotify's own resume point is more than 3 s off. If
+* Right after `play`, a stale `playing` event can arrive before `buffering` and `playing`.
+  `track_changed` is sent only sometimes (not when the first item is unchanged, nor always when
+  the shuffle mode changed), but every load buffers. `seek` is refused (`seek_to_restricted`)
+  until the new item is loaded, about a second later. Loading therefore waits for `track_changed`
+  or a change to `buffering` (`SoloistClient.loads`), then `playing` with `seek` in
+  `available_actions`. Resuming seeks only if Spotify's own resume point is more than 3 s off.
+* `play` has no shuffle or start-track option. Shuffle set before `play` applies to the new
+  context, which then starts on a shuffled track; set only after `play`, it is sometimes lost and
+  the context always starts on its first track. `load` sets it before `play` (Soloist may refuse
+  while inactive) and checks it once the content has loaded. Playing the same context again with
+  shuffle already on repeats Spotify's shuffled order. If
   Spotify continues a show at another episode than the saved one, that episode is played on its
   own.
 * Soloist's volume is its own stream volume and resets to 100 when it becomes active; the

@@ -18,7 +18,7 @@ Adapts the Soloist WebSocket API (:mod:`soloist_client`) to the engine interface
 """
 import logging
 import time
-from typing import Optional
+from typing import Optional, Tuple
 
 from .engine import EngineState, SpotifyEngine, TrackInfo
 from .soloist_client import SoloistClient, SoloistError, interpolate_position
@@ -133,36 +133,65 @@ class SoloistEngine(SpotifyEngine):
         return bool(self._raw().get('is_active'))
 
     # -- content ------------------------------------------------------------
-    def load(self, uri: str, position_ms: Optional[int] = None, skip_to_uri: Optional[str] = None) -> None:
-        track_changes = self.client.track_changes
+    def load(self, uri: str, position_ms: Optional[int] = None, skip_to_uri: Optional[str] = None,
+             shuffle: Optional[bool] = None) -> None:
+        mark = self._load_mark()
+        if shuffle is not None:
+            self._set_shuffle_before_play(bool(shuffle))
         self.client.command('play', uri=uri)
-        if position_ms is None and skip_to_uri is None:
+        if shuffle is None and position_ms is None and skip_to_uri is None:
             return
-        if not self._wait_until_loaded(track_changes):
-            logger.warning(f"'{uri}' did not finish loading, resuming without seek")
+        if not self._wait_until_loaded(mark):
+            raw = self.client.snapshot()
+            logger.warning(f"'{uri}' did not finish loading, resuming without seek "
+                           f"(status {raw.get('status')}, actions {sorted(raw.get('available_actions') or {})})")
+            return
+        if shuffle is not None and self._shuffle_mode() is not bool(shuffle):
+            # A shuffle mode set while the previous content was loaded does not always stick
+            self.client.command('set_shuffle', enabled=bool(shuffle))
+        if position_ms is None and skip_to_uri is None:
             return
         current = self._current_item()
         if skip_to_uri and (current is None or current.uri != skip_to_uri):
             # Soloist cannot start within a context: play the saved item on its own
             logger.info(f"Spotify continued '{uri}' at '{current.uri if current else None}', "
                         f"playing saved '{skip_to_uri}' instead")
-            track_changes = self.client.track_changes
+            mark = self._load_mark()
             self.client.command('play', uri=skip_to_uri)
-            if not self._wait_until_loaded(track_changes):
+            if not self._wait_until_loaded(mark):
                 return
             current = self._current_item()
         if position_ms and current is not None and abs(current.position_ms - position_ms) > SEEK_TOLERANCE_MS:
             self._seek_when_allowed(position_ms)
 
+    def _set_shuffle_before_play(self, enabled: bool) -> None:
+        """Set the shuffle mode the next ``play`` starts with; Soloist may refuse it while inactive."""
+        try:
+            self.client.command('set_shuffle', enabled=enabled)
+        except SoloistError as e:
+            logger.debug(f"Shuffle not set before play: {e}")
+
+    def _shuffle_mode(self) -> Optional[bool]:
+        options = self.client.snapshot().get('options') or {}
+        return options.get('shuffle')
+
     def _current_item(self) -> Optional[TrackInfo]:
         raw = self.client.snapshot()
         return parse_item(raw.get('item'), raw.get('position'))
 
-    def _wait_until_loaded(self, track_changes: int) -> bool:
-        """Wait for the next item to be playing and seekable."""
+    def _load_mark(self) -> Tuple[int, int]:
+        return self.client.track_changes, self.client.loads
+
+    def _wait_until_loaded(self, mark: Tuple[int, int]) -> bool:
+        """Wait for the item loaded after ``mark`` to be playing and seekable.
+
+        Soloist reports a load with ``track_changed`` or, without it, by buffering again.
+        """
+        track_changes, loads = mark
+
         def loaded(state):
-            return (self.client.track_changes > track_changes and state.get('status') == 'playing'
-                    and 'seek' in (state.get('available_actions') or {}))
+            started = self.client.track_changes > track_changes or self.client.loads > loads
+            return started and state.get('status') == 'playing' and 'seek' in (state.get('available_actions') or {})
         return self.client.wait_for(loaded, LOAD_TIMEOUT)
 
     def _seek_when_allowed(self, position_ms: int, attempts: int = 5):

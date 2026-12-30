@@ -82,6 +82,20 @@ jinglemp3:
 alsawave:
   # Config of the Wave through ALSA Jingle Service
   device: default
+player:
+  # Playback settings of individual albums and playlists (currently: shuffle), set in the
+  # card editor. They belong to the content, so every card for it uses them.
+  content_settings_file: ../../shared/settings/content_settings.yaml
+  content_defaults:
+    # Shuffle mode of content without a setting of its own (Spotify for now):
+    # true = shuffled, false = in order, null = leave the shuffle mode as it is.
+    # Podcasts and audiobooks never shuffle; single tracks leave the mode as it is.
+    shuffle:
+      album: false
+      playlist: true
+      artist: true
+      # Spotify Liked Songs
+      collection: true
 playermpd:
   host: localhost
   status_file: ../../shared/settings/music_player_status.json

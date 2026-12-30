@@ -60,12 +60,18 @@ class GoLibrespotEngine(SpotifyEngine):
     def status(self) -> Optional[EngineState]:
         return parse_status(self.client.status())
 
-    def load(self, uri: str, position_ms: Optional[int] = None, skip_to_uri: Optional[str] = None) -> None:
+    def load(self, uri: str, position_ms: Optional[int] = None, skip_to_uri: Optional[str] = None,
+             shuffle: Optional[bool] = None) -> None:
         if position_ms is None and skip_to_uri is None:
             self.client.load(uri)
+            # shuffle_context applies to the loaded context
+            if shuffle is not None:
+                self.client.set_shuffle(shuffle)
             return
         # Load paused and seek first, so the start of the track or episode is not heard
         self.client.load(uri, play=False, skip_to_uri=skip_to_uri)
+        if shuffle is not None:
+            self.client.set_shuffle(shuffle)
         self.client.seek(position_ms or 0)
         self.client.resume()
 

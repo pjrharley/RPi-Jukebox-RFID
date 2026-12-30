@@ -121,6 +121,8 @@ def test_show_resumes_at_saved_episode_and_position():
 
     assert backend.engine.client.method_calls == [
         call.load(SHOW, play=False, skip_to_uri=EPISODE),
+        # Podcasts and audiobooks never shuffle
+        call.set_shuffle(False),
         call.seek(61000),
         call.resume(),
     ]
@@ -135,6 +137,8 @@ def test_single_episode_resumes_at_saved_position():
 
     assert backend.engine.client.method_calls == [
         call.load(EPISODE, play=False, skip_to_uri=None),
+        # Podcasts and audiobooks never shuffle
+        call.set_shuffle(False),
         call.seek(30000),
         call.resume(),
     ]

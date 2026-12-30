@@ -71,12 +71,15 @@ class SpotifyEngine:
         """Return the playback state, or ``None`` while the engine has no Spotify session."""
         raise NotImplementedError
 
-    def load(self, uri: str, position_ms: Optional[int] = None, skip_to_uri: Optional[str] = None) -> None:
+    def load(self, uri: str, position_ms: Optional[int] = None, skip_to_uri: Optional[str] = None,
+             shuffle: Optional[bool] = None) -> None:
         """Start playing a Spotify URI.
 
         :param uri: Canonical ``spotify:<type>:<id>`` URI
         :param position_ms: Start at this position instead of the beginning (used to resume)
         :param skip_to_uri: Track or episode within the ``uri`` context to start at
+        :param shuffle: Play the context shuffled (True) or in order (False), or leave the
+            shuffle mode as it is (None). Engines apply it so that it holds for the new context.
         """
         raise NotImplementedError
 

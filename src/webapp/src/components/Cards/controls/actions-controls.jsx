@@ -14,9 +14,19 @@ import {
   getArgsValues
 } from '../utils';
 
+// A changed album or playlist setting is saved only if the card still plays that content
+const contentSettingsToSave = (contentSettings, command, args) => {
+  if (!contentSettings || command !== 'play_album') return null;
+  const [, , contentUri, provider] = args;
+  return contentSettings.content_uri === contentUri && contentSettings.provider === provider
+    ? contentSettings
+    : null;
+};
+
 const ActionsControls = ({
   actionData,
   cardId,
+  contentSettings,
 }) => {
   const { t } = useTranslation();
   const navigate = useNavigate();
@@ -38,6 +48,12 @@ const ActionsControls = ({
 
     if (error) {
       return console.error(error);
+    }
+
+    const settings = contentSettingsToSave(contentSettings, cmd_alias, args);
+    if (settings) {
+      const { error: settingsError } = await request('setContentSettings', settings);
+      if (settingsError) return;
     }
 
     navigate('../');

@@ -74,6 +74,14 @@
               "show": "Podcast",
               "audiobook": "Hörbuch"
             }
+          },
+          "shuffle": {
+            "label": "Zufallswiedergabe",
+            "default-on": "Standard: zufällig",
+            "default-off": "Standard: der Reihe nach",
+            "on": "Immer zufällig",
+            "off": "Nie zufällig",
+            "helper": "Gilt für dieses Album oder diese Playlist auf jeder Karte und in der Bibliothek."
           }
         },
         "audio": {

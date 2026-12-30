@@ -12,6 +12,9 @@ cards, the Web App and all other components keep talking to ``player.ctrl``.
   ``play_single`` and ``play_album`` with ``provider='spotify'`` and the Spotify URI
   as content URI
 * Podcasts, audiobooks and single episodes resume where they stopped (see :mod:`resume`)
+* Albums, playlists, artists and Liked Songs start shuffled or in order: from their own
+  setting (see :mod:`components.player.content_settings`), else from the default for their type.
+  The shuffle button only changes the current session.
 * Transport controls, seek, shuffle and repeat through the playback engine
 * Status polling of the engine; ``playerstatus`` is published in the same shape
   as the MPD backend, but only while this backend is active
@@ -38,6 +41,7 @@ from typing import Optional
 import jukebox.multitimer as multitimer
 import jukebox.publishing as publishing
 
+from ...content_settings import ContentSettingsStore
 from . import uri_utils
 from .engine import EngineState, SpotifyEngine, SpotifyEngineError
 from .resume import RESUMABLE_TYPES, ResumeStore, is_finished
@@ -46,6 +50,12 @@ from .web_api import SpotifyWebApi
 logger = logging.getLogger('jb.spotify')
 
 PROVIDER = 'spotify'
+
+#: Spotify URI types with a shuffle setting (Liked Songs are 'collection')
+SHUFFLE_TYPES = ('album', 'playlist', 'artist', 'collection')
+
+#: Shuffle defaults per URI type, used when ``player.content_defaults.shuffle`` is not configured
+DEFAULT_SHUFFLE = {'album': False, 'playlist': True, 'artist': True, 'collection': True}
 
 
 def map_status(state: Optional[EngineState]) -> dict:
@@ -96,14 +106,21 @@ class SpotifyBackend:
     :param web_api: Spotify Web API wrapper for library browsing and cover art
     :param poll_interval: Status poll interval in seconds
     :param resume_store: Resume positions of podcasts and audiobooks (kept in memory if None)
+    :param content_settings: Playback settings per album or playlist (kept in memory if None)
+    :param shuffle_defaults: Shuffle mode per URI type (``album``, ``playlist``, ...) for content
+        without a setting of its own; a missing type leaves shuffle unchanged.
+        Defaults to :data:`DEFAULT_SHUFFLE`.
     """
 
     def __init__(self, engine: SpotifyEngine, web_api: SpotifyWebApi = None, poll_interval: float = 0.25,
-                 resume_store: ResumeStore = None):
+                 resume_store: ResumeStore = None, content_settings: ContentSettingsStore = None,
+                 shuffle_defaults: Optional[dict] = None):
         self.engine = engine
         self.web_api = web_api
         self.poll_interval = poll_interval
         self.resume_store = resume_store or ResumeStore()
+        self.content_settings = content_settings or ContentSettingsStore()
+        self.shuffle_defaults = dict(DEFAULT_SHUFFLE if shuffle_defaults is None else shuffle_defaults)
         #: Called without arguments when Spotify Connect playback starts while the
         #: backend is inactive. The plugin sets this to select the backend.
         self.on_external_playback = None
@@ -358,35 +375,88 @@ class SpotifyBackend:
         self.engine.set_volume(int(volume))
         return self.get_volume()
 
+    # -- content settings ---------------------------------------------------
+    def _shuffle_default(self, uri_type: str) -> Optional[bool]:
+        default = self.shuffle_defaults.get(uri_type)
+        return None if default is None else bool(default)
+
+    def _shuffle_for(self, uri: str) -> Optional[bool]:
+        """Shuffle mode for playing ``uri``: True, False, or None to leave it as it is.
+
+        The content's own setting wins over the default for its type. Podcasts, audiobooks
+        and episodes never shuffle (they resume), single tracks leave the mode unchanged.
+        """
+        uri_type = uri_utils.parse_uri(uri)[0]
+        if uri_type in RESUMABLE_TYPES:
+            return False
+        if uri_type not in SHUFFLE_TYPES:
+            return None
+        setting = self.content_settings.get(PROVIDER, uri).get('shuffle')
+        if setting is not None:
+            return bool(setting)
+        return self._shuffle_default(uri_type)
+
+    def get_content_settings(self, content_uri: str) -> dict:
+        """Return the playback settings of a Spotify album, playlist, artist or Liked Songs.
+
+        :return: ``{shuffle, defaults: {shuffle}, supported: [...]}``: ``shuffle`` is the content's own
+            setting (None: use the default), ``defaults`` the default for its type, ``supported``
+            the settings that apply to this type of content
+        """
+        uri = uri_utils.normalize_uri(content_uri)
+        uri_type = uri_utils.parse_uri(uri)[0]
+        supported = uri_type in SHUFFLE_TYPES
+        return {
+            'shuffle': self.content_settings.get(PROVIDER, uri).get('shuffle') if supported else None,
+            'defaults': {'shuffle': self._shuffle_default(uri_type) if supported else None},
+            'supported': ['shuffle'] if supported else [],
+        }
+
+    def set_content_settings(self, content_uri: str, shuffle: Optional[bool] = None) -> dict:
+        """Set the playback settings of a Spotify album, playlist, artist or Liked Songs.
+
+        :param shuffle: True or False, or None to use the default for the content type
+        :return: The settings as :meth:`get_content_settings` returns them
+        """
+        uri = uri_utils.normalize_uri(content_uri)
+        uri_type = uri_utils.parse_uri(uri)[0]
+        if uri_type not in SHUFFLE_TYPES:
+            raise ValueError(f"Spotify {uri_type} content has no shuffle setting")
+        self.content_settings.update(PROVIDER, uri, shuffle=None if shuffle is None else bool(shuffle))
+        logger.info(f"Shuffle of '{uri}' set to {'default' if shuffle is None else bool(shuffle)}")
+        return self.get_content_settings(uri)
+
     # -- content ------------------------------------------------------------
     def _play_uri(self, uri: str):
         normalized = uri_utils.normalize_uri(uri)
         resumable = uri_utils.parse_uri(normalized)[0] in RESUMABLE_TYPES
+        shuffle = self._shuffle_for(normalized)
         # Status read during the load belongs to the previous content
         self._load_generation += 1
         if self._resume_uri is not None:
             self._stop_tracking()
         entry = self.resume_store.get(normalized) if resumable else None
         if entry:
-            self._resume(normalized, entry)
+            self._resume(normalized, entry, shuffle)
         else:
-            logger.info(f"Play Spotify content: '{normalized}'")
-            self.engine.load(normalized)
+            logger.info(f"Play Spotify content: '{normalized}'"
+                        + ('' if shuffle is None else f" (shuffle {'on' if shuffle else 'off'})"))
+            self.engine.load(normalized, shuffle=shuffle)
         self.last_played_uri = normalized
         self._resume_uri = normalized if resumable else None
         self._load_generation += 1
 
-    def _resume(self, uri: str, entry: dict):
+    def _resume(self, uri: str, entry: dict, shuffle: Optional[bool] = None):
         """Continue a podcast, audiobook or episode at its saved position."""
         skip_to_uri = entry['episode'] if entry['episode'] != uri else None
         logger.info(f"Resume Spotify content '{uri}' at {entry['position_ms'] / 1000:.0f} s of '{entry['episode']}'")
         try:
-            self.engine.load(uri, position_ms=entry['position_ms'], skip_to_uri=skip_to_uri)
+            self.engine.load(uri, position_ms=entry['position_ms'], skip_to_uri=skip_to_uri, shuffle=shuffle)
         except SpotifyEngineError as e:
             # e.g. the saved episode is no longer part of the show
             logger.warning(f"Could not resume '{uri}', playing from the beginning: {e}")
             self.resume_store.remove(uri)
-            self.engine.load(uri)
+            self.engine.load(uri, shuffle=shuffle)
 
     def play_single(self, song_url):
         """Play a Spotify track (or any other Spotify URI / share link)"""

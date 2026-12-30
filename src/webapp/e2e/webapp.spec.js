@@ -134,6 +134,14 @@ async function mockBackend(
     if (key === 'get_app_settings') {
       result = { show_covers: showCovers };
     }
+    if (key === 'get_content_settings' || key === 'set_content_settings') {
+      // Albums play in order and playlists shuffled unless set otherwise
+      result = {
+        shuffle: payload.kwargs.shuffle ?? null,
+        defaults: { shuffle: payload.kwargs.content_uri.includes(':playlist:') },
+        supported: ['shuffle'],
+      };
+    }
     if (key === 'list_library_sources') {
       result = [
         {
@@ -674,7 +682,52 @@ test('Spotify search assigns provider-aware album cards', async ({ page }) => {
     cmd_alias: 'play_album',
     overwrite: true,
   });
+  // The shuffle setting was left alone, so it is not written
+  expect(rpcCalls.filter(call => call.method === 'set_content_settings')).toEqual([]);
   expect(consoleErrors).toEqual([]);
+});
+
+test('Spotify album cards set the shuffle mode of their album', async ({ page }) => {
+  const consoleErrors = collectConsoleErrors(page);
+  const { rpcCalls } = await mockBackend(page, { spotify: true });
+  await page.goto('/#/cards/0001234567/edit');
+
+  await page.getByLabel('Actions').selectOption('play_music');
+  await page.getByRole('textbox', { name: 'Search Spotify' }).fill('discovery');
+  await page.keyboard.press('Enter');
+  await page.getByRole('button', { name: 'Discovery' }).click();
+
+  const shuffle = page.getByRole('combobox', { name: 'Shuffle' });
+  await expect(shuffle).toHaveText('Default: in order');
+  await expect(page.getByText('Applies to this album or playlist on every card and in the library.')).toBeVisible();
+  await shuffle.click();
+  await page.getByRole('option', { name: 'Always shuffle' }).click();
+  await expect(shuffle).toHaveText('Always shuffle');
+  // Nothing is stored before the card is saved
+  expect(rpcCalls.filter(call => call.method === 'set_content_settings')).toEqual([]);
+
+  await page.getByRole('button', { name: 'Save' }).click();
+  await expect.poll(() => (
+    rpcCalls.find(call => call.method === 'set_content_settings')?.kwargs
+  )).toEqual({ content_uri: 'spotify:album:2noRn2Aes5aoNVsU6iWThc', provider: 'spotify', shuffle: true });
+  const order = rpcCalls.map(call => call.method || call.plugin)
+    .filter(name => ['register_card', 'set_content_settings'].includes(name));
+  expect(order).toEqual(['register_card', 'set_content_settings']);
+  expect(consoleErrors).toEqual([]);
+});
+
+test('Spotify tracks have no shuffle setting', async ({ page }) => {
+  const { rpcCalls } = await mockBackend(page, { spotify: true });
+  await page.goto('/#/cards/0001234567/edit');
+
+  await page.getByLabel('Actions').selectOption('play_music');
+  await page.getByRole('textbox', { name: 'Search Spotify' }).fill('one more time');
+  await page.keyboard.press('Enter');
+  await page.getByRole('button', { name: /^One More Time/ }).click();
+
+  await expect(page.getByText('Selected song')).toBeVisible();
+  await expect(page.getByRole('combobox', { name: 'Shuffle' })).toHaveCount(0);
+  expect(rpcCalls.filter(call => call.method === 'get_content_settings')).toEqual([]);
 });
 
 test('Spotify search results keep their type chips in view', async ({ page }) => {

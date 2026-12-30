@@ -18,7 +18,7 @@ import jukebox.cfghandler
 import jukebox.plugs as plugs
 import jukebox.publishing as publishing
 
-from .backends.spotify import SpotifyBackend, soloist_service
+from .backends.spotify import DEFAULT_SHUFFLE, SpotifyBackend, soloist_service
 from .backends.spotify.engine import SpotifyEngine
 from .backends.spotify.go_librespot_client import GoLibrespotClient
 from .backends.spotify.go_librespot_engine import GoLibrespotEngine
@@ -26,6 +26,7 @@ from .backends.spotify.soloist_client import SoloistClient
 from .backends.spotify.soloist_engine import SoloistEngine
 from .backends.spotify.resume import ResumeStore
 from .backends.spotify.web_api import SpotifyWebApi
+from .content_settings import ContentSettingsStore
 from .coordinator import PlayerCoordinator
 
 
@@ -100,6 +101,21 @@ def migrate_play_spotify_cards(filename: str) -> list:
         if migrated:
             jukebox.cfghandler.write_yaml(cfg_cards, filename)
     return migrated
+
+
+def shuffle_defaults() -> dict:
+    """Shuffle mode per Spotify URI type, from ``player.content_defaults.shuffle``.
+
+    Configured types replace the built-in :data:`DEFAULT_SHUFFLE`; ``null`` leaves shuffle
+    unchanged for that type.
+    """
+    configured = cfg.getn('player', 'content_defaults', 'shuffle', default=None)
+    if configured is None:
+        return dict(DEFAULT_SHUFFLE)
+    if not isinstance(configured, dict):
+        logger.warning("player.content_defaults.shuffle must map content types to true/false, using the defaults")
+        return dict(DEFAULT_SHUFFLE)
+    return {**DEFAULT_SHUFFLE, **{str(key): value for key, value in configured.items()}}
 
 
 def create_web_api() -> SpotifyWebApi:
@@ -286,9 +302,13 @@ def _register_spotify_backend(player_ctrl: PlayerCoordinator, plugin_module_name
     web_api = create_web_api()
     resume_file = resolve_path(cfg.setndefault('spotify', 'resume_file',
                                                value='../../shared/settings/spotify_resume.json'))
+    content_settings_file = resolve_path(cfg.setndefault('player', 'content_settings_file',
+                                                         value='../../shared/settings/content_settings.yaml'))
     backend = SpotifyBackend(engine, web_api,
                              poll_interval=cfg.setndefault('spotify', 'status_poll_interval', value=0.25),
-                             resume_store=ResumeStore(resume_file))
+                             resume_store=ResumeStore(resume_file),
+                             content_settings=ContentSettingsStore(content_settings_file),
+                             shuffle_defaults=shuffle_defaults())
     backend.on_external_playback = lambda: player_ctrl.select_backend('spotify')
     player_ctrl.register_backend('spotify', backend)
     backend.start()
