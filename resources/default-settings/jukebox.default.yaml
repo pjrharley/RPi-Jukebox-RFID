@@ -163,6 +163,24 @@ rfid:
 gpioz:
   enable: false
   config_file: ../../shared/settings/gpio.yaml
+display:
+  # Now-playing display on a character LCD. Also add 'display: display' to modules: named:
+  # See documentation/builders/components/display/character-lcd.md
+  enable: false
+  type: hd44780_i2c
+  i2c_bus: 1
+  # auto tries 0x27 and 0x3F
+  i2c_address: auto
+  cols: 16
+  rows: 2
+  # Seconds without playback until the backlight goes off (0: always on)
+  backlight_timeout: 60
+  idle_text: Phoniebox
+  scroll_interval: 0.4
+  # Shown for goodbye_seconds when the Pi powers off or reboots
+  shutdown_text: Shutting down...
+  reboot_text: Restarting...
+  goodbye_seconds: 2
 timers:
   idle_shutdown:
     # If you want the box to shutdown on inactivity automatically, configure timeout_sec with a number of seconds (at least 60).

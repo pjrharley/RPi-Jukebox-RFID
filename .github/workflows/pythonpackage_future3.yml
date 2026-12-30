@@ -65,6 +65,7 @@ jobs:
         pip3 install -r src/jukebox/components/rfid/hardware/rdm6300_serial/requirements.txt
         pip3 install -r src/jukebox/components/rfid/hardware/rc522_spi/requirements.txt
         pip3 install -r src/jukebox/components/player/backends/spotify/requirements.txt
+        pip3 install -r src/jukebox/components/display/requirements.txt
     - name: Run pytest with coverage
       run: |
         ./run_pytest.sh --cov --cov-report xml --cov-config=.coveragerc

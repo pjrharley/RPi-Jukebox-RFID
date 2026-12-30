@@ -202,6 +202,7 @@ Topics marked _in progress_ are already in the process of implementation by comm
 
 - [x] MQTT
 - [ ] Record and Playback using a Mic
+- [x] Now-playing display on a character LCD (HD44780 over I²C)
 - [ ] Dot Matrix Displays
 
 ### Start-up stuff

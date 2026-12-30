@@ -27,6 +27,7 @@
 * [Soundcards](./components/soundcards/)
   * [HiFiBerry Boards](./components/soundcards/hifiberry.md)
 * [RFID Readers](./../developers/rfid/README.md)
+* [Now-playing display (character LCD)](./components/display/character-lcd.md)
 * [Event devices (USB and other buttons)](./event-devices.md)
 
 ## Web Application
