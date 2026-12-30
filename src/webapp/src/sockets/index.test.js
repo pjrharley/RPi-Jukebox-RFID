@@ -200,4 +200,60 @@ describe('initSockets', () => {
 
     cleanup();
   });
+
+  const setVisibility = (state) => {
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => state });
+    document.dispatchEvent(new Event('visibilitychange'));
+  };
+
+  test('reopens the connection when the page is shown after a while in the background', () => {
+    const cleanup = initSockets({ events: ['rfid'], setState: vi.fn() });
+    const first = FakeWebSocket.instances[0];
+    first.open();
+
+    // A short switch away keeps the connection
+    setVisibility('hidden');
+    vi.advanceTimersByTime(5000);
+    setVisibility('visible');
+    expect(FakeWebSocket.instances).toHaveLength(1);
+
+    // After a longer time the connection may be dead without the page knowing
+    setVisibility('hidden');
+    vi.advanceTimersByTime(10000);
+    setVisibility('visible');
+    expect(first.readyState).toBe(3);
+    expect(FakeWebSocket.instances).toHaveLength(2);
+    const second = FakeWebSocket.instances[1];
+    second.open();
+    expect(second.sent).toEqual([{ type: 'subscribe', topics: ['rfid'] }]);
+
+    // Events from the closed connection are ignored
+    const setState = vi.fn();
+    cleanup();
+    const cleanupAgain = initSockets({ events: ['rfid'], setState });
+    FakeWebSocket.instances.at(-1).open();
+    first.onmessage({ data: JSON.stringify({ type: 'event', topic: 'rfid.card_id', data: 'old' }) });
+    expect(setState).not.toHaveBeenCalled();
+    cleanupAgain();
+    setVisibility('visible');
+  });
+
+  test('reconnects at once when the page is shown or the network returns while waiting to retry', () => {
+    const cleanup = initSockets({ events: ['core'], setState: vi.fn() });
+    FakeWebSocket.instances[0].open();
+    FakeWebSocket.instances[0].close();
+    expect(FakeWebSocket.instances).toHaveLength(1);
+
+    setVisibility('visible');
+    expect(FakeWebSocket.instances).toHaveLength(2);
+
+    FakeWebSocket.instances[1].open();
+    window.dispatchEvent(new Event('online'));
+    expect(FakeWebSocket.instances).toHaveLength(3);
+    // The pending retry was cancelled: no extra connection later
+    vi.advanceTimersByTime(60000);
+    expect(FakeWebSocket.instances).toHaveLength(3);
+
+    cleanup();
+  });
 });

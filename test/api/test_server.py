@@ -79,6 +79,23 @@ def test_broker_subscribe_all_unsubscribe_and_revoke():
     assert broker.cache['volume.level'] == 13
 
 
+def test_broker_sends_card_swipes_live_but_never_replays_them():
+    broker = EventBroker()
+    connected = FakeClient()
+    broker.register(connected)
+    broker.subscribe(connected, ['rfid.card_id'])
+
+    broker.publish([b'rfid.card_id', b'"1234"'])
+
+    assert connected.messages == [{'type': 'event', 'topic': 'rfid.card_id', 'data': '1234'}]
+    # A browser connecting later must not see the old swipe as a new one
+    later = FakeClient()
+    broker.register(later)
+    broker.subscribe(later, ['rfid'])
+    assert later.messages == []
+    assert 'rfid.card_id' not in broker.cache
+
+
 def test_api_server_thread_lifecycle_and_stable_subscription():
     port_socket = socket.socket()
     port_socket.bind(('127.0.0.1', 0))

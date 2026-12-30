@@ -31,6 +31,12 @@ PING_TIMEOUT_SECONDS = 30
 PUBLISH_ENDPOINT = 'inproc://PublisherToProxy'
 
 
+#: Topics that announce something happening rather than a state: they are sent to the
+#: browsers connected at the time and never replayed to browsers that connect later.
+#: A card swipe replayed on reconnect would show an old card on the card registration page.
+MOMENTARY_TOPICS = ('rfid.card_id',)
+
+
 class EventBroker:
     """Maintain browser subscriptions and a private last-value cache."""
 
@@ -83,7 +89,8 @@ class EventBroker:
             except (json.JSONDecodeError, UnicodeDecodeError) as error:
                 logger.warning(f"Ignoring malformed publisher payload for '{topic}': {error}")
                 return
-            self.cache[topic] = data
+            if topic not in MOMENTARY_TOPICS:
+                self.cache[topic] = data
             outgoing = {'type': 'event', 'topic': topic, 'data': data}
 
         for client in tuple(self.clients):

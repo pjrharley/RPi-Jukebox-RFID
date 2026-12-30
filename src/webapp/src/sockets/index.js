@@ -14,11 +14,16 @@ import {
 const REQUEST_TIMEOUT_MS = 15000;
 const RECONNECT_MIN_MS = 1000;
 const RECONNECT_MAX_MS = 30000;
+// Phones and sleeping laptops drop connections without telling the page: after this long
+// in the background, the connection is reopened when the page is shown again
+const STALE_AFTER_HIDDEN_MS = 10000;
 
 let eventSocket = null;
 let reconnectTimer = null;
 let reconnectDelay = RECONNECT_MIN_MS;
 const eventListeners = new Set();
+let hiddenSince = null;
+let lifecycleListening = false;
 
 const currentTopics = () => (
   new Set(
@@ -116,10 +121,50 @@ function connectEventSocket() {
   };
 }
 
+// Close the current connection, if any, and open a new one now
+function reconnectNow() {
+  if (eventListeners.size === 0) {
+    return;
+  }
+  if (reconnectTimer !== null) {
+    clearTimeout(reconnectTimer);
+    reconnectTimer = null;
+  }
+  reconnectDelay = RECONNECT_MIN_MS;
+  if (eventSocket !== null) {
+    const socket = eventSocket;
+    eventSocket = null;
+    socket.close();
+  }
+  connectEventSocket();
+}
+
+const handleVisibilityChange = () => {
+  if (document.visibilityState === 'hidden') {
+    hiddenSince = Date.now();
+    return;
+  }
+  const wasHiddenFor = hiddenSince === null ? 0 : Date.now() - hiddenSince;
+  hiddenSince = null;
+  if (wasHiddenFor >= STALE_AFTER_HIDDEN_MS || eventSocket === null) {
+    reconnectNow();
+  }
+};
+
+const listenToPageLifecycle = () => {
+  if (lifecycleListening || typeof document === 'undefined') {
+    return;
+  }
+  lifecycleListening = true;
+  document.addEventListener('visibilitychange', handleVisibilityChange);
+  window.addEventListener('online', reconnectNow);
+};
+
 const initSockets = ({ setState, events = [] }) => {
   const previousTopics = currentTopics();
   const listener = { setState, events: [...events] };
   eventListeners.add(listener);
+  listenToPageLifecycle();
   const addedTopics = events.filter(topic => !previousTopics.has(topic));
 
   connectEventSocket();
