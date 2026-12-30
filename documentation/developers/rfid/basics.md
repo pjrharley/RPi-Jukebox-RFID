@@ -90,6 +90,8 @@ Seconds without reading the card before it counts as removed and the card remova
 Only relevant if place_not_swipe is true. Default: 1. Readers miss a card now and then, for
 example while the Pi is busy copying files. If cards pause by themselves while they lie on the
 reader, a longer delay (e.g. 2.5) rides out such gaps; removing a card then pauses that much later.
+A card read again within this delay (or same_id_delay, if longer) still counts as lying on the reader,
+so its second-swipe action only runs after it counted as removed.
 
 ### log_ignored_cards: true \| false
 

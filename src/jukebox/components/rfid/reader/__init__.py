@@ -124,6 +124,13 @@ class ReaderRunner(threading.Thread):
         # Readers miss a card now and then, e.g. while the Pi is busy: a longer delay rides out such gaps
         self._cfg_card_removal_delay = cfg_rfid.getn('rfid', 'readers', reader_cfg_key,
                                                      'place_not_swipe', 'card_removal_delay', default=1.0)
+        # Gaps between reads of the same card shorter than this are the card staying on the reader.
+        # With place_not_swipe, a card only counts as placed again once it counted as removed:
+        # otherwise a gap between same_id_delay and the removal delay would run the second-swipe
+        # action (e.g. pause) while the card is still on the reader.
+        self._same_card_gap = self._cfg_same_id_delay
+        if self._cfg_place_not_swipe:
+            self._same_card_gap = max(self._cfg_same_id_delay, float(self._cfg_card_removal_delay))
         self._timer_thread = None
         if self._cfg_place_not_swipe:
             self._timer_thread = CardRemovalTimerClass(utils.bind_rpc_command(self._default_removal_action, dereference=False,
@@ -176,7 +183,7 @@ class ReaderRunner(threading.Thread):
                     # validity state needs to be saved in valid_for_removal_action
                     if valid_for_removal_action and self._timer_thread is not None and card_id == previous_id:
                         self._timer_thread.trigger.set()
-                    if card_id != previous_id or (time.time() - previous_time) >= self._cfg_same_id_delay:
+                    if card_id != previous_id or (time.time() - previous_time) >= self._same_card_gap:
                         # (2) Log this: do this first to provide log entry in case something does not run through
                         self._logger.info(f"Received card id = '{card_id}'")
 
