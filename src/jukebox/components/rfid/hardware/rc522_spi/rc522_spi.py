@@ -1,5 +1,6 @@
 # Standard imports from python packages
 import logging
+import time
 
 import pirc522
 
@@ -93,6 +94,8 @@ class ReaderClass(ReaderBaseClass):
             self.log_all_cards = config.setdefault('log_all_cards', False)
 
         self._keep_running = True
+        # When the last card was read (time.monotonic()), see read_card
+        self._last_read = None
         self._read_function = self._read_card_legacy if self.mode_legacy else self._read_card_normal
         self.device = pirc522.RFID(bus=spi_bus,
                                    device=spi_ce,
@@ -142,10 +145,23 @@ class ReaderClass(ReaderBaseClass):
             self._logger.debug(f"Card detected with ID = '{card_id}'")
         return card_id
 
+    #: Seconds after the last read to keep polling a card instead of waiting for the IRQ
+    POLL_AFTER_READ = 3.0
+    #: Pause between such polls
+    POLL_INTERVAL = 0.1
+
     def read_card(self) -> str:
-        # Scan for cards
-        if self.pin_irq is not None:
+        # Scan for cards. The IRQ does not report every card that stays on the reader: some
+        # (e.g. 7-byte UID stickers) are only reported every few seconds, so place_not_swipe
+        # would take them for removed. So a card that was just read is polled for instead.
+        polling = self._last_read is not None and time.monotonic() - self._last_read < self.POLL_AFTER_READ
+        if polling:
+            time.sleep(self.POLL_INTERVAL)
+        elif self.pin_irq is not None:
             self.device.wait_for_tag()
         if not self._keep_running:
             return ''
-        return self._read_function()
+        card_id = self._read_function()
+        if card_id:
+            self._last_read = time.monotonic()
+        return card_id
