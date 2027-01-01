@@ -26,6 +26,10 @@ logger = logging.getLogger('gpioz')
 #: The tone to be used as buzz tone when the buzzer is an active buzzer
 BUZZ_TONE = gpiozero.tones.Tone(1000)
 
+#: Seconds on for a known card, and seconds on and off for an unknown card: light needs longer to be noticed than sound
+CARD_FLASH_LED = (1.0, 0.3, 0.2)
+CARD_FLASH_BUZZER = (0.1, 0.1, 0.1)
+
 
 def _check_device_type(device, device_types, functions: Union[Callable, List[Callable]]) -> Optional[Callable]:
     """
@@ -53,6 +57,8 @@ def register_rfid_callback(device):
     """
     Flash the output device once on successful RFID card detection and thrice if card ID is unknown
 
+    LEDs flash for longer than buzzers sound.
+
     Compatible devices:
 
     * :class:`components.gpio.gpioz.core.output_devices.LED`
@@ -62,11 +68,14 @@ def register_rfid_callback(device):
     * :class:`components.gpio.gpioz.core.output_devices.TonalBuzzer`
     """
 
+    is_buzzer = isinstance(device, (Buzzer, TonalBuzzer))
+    known_on, unknown_on, unknown_off = CARD_FLASH_BUZZER if is_buzzer else CARD_FLASH_LED
+
     def rfid_callback(card_id: str, state: RfidCardDetectState):
         if state == RfidCardDetectState.isRegistered:
-            device.flash(on_time=0.1, n=1, tone=BUZZ_TONE)
+            device.flash(on_time=known_on, n=1, tone=BUZZ_TONE)
         elif state == RfidCardDetectState.isUnkown:
-            device.flash(on_time=0.1, off_time=0.1, n=3, tone=BUZZ_TONE)
+            device.flash(on_time=unknown_on, off_time=unknown_off, n=3, tone=BUZZ_TONE)
 
     components.rfid.reader.rfid_card_detect_callbacks.register(
         _check_device_type(device, [LED, PWMLED, RGBLED, Buzzer, TonalBuzzer], rfid_callback))
