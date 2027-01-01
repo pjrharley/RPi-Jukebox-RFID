@@ -15,12 +15,19 @@ PLAY = '\x00'
 PAUSE = '\x01'
 STOP = '\x02'
 GLYPH_CHARS = (PLAY, PAUSE, STOP)
+#: Custom characters of the volume bar, with 1 to 5 of their 5 pixel columns filled from the left
+BAR = ('\x03', '\x04', '\x05', '\x06', '\x07')
 
-#: 5x8 bitmaps of the state symbols, by custom character slot
+#: 5x8 bitmaps of the state symbols and the bar, by custom character slot (an HD44780 has 8)
 GLYPHS = {
     0: (0b01000, 0b01100, 0b01110, 0b01111, 0b01110, 0b01100, 0b01000, 0b00000),
     1: (0b00000, 0b11011, 0b11011, 0b11011, 0b11011, 0b11011, 0b11011, 0b00000),
     2: (0b00000, 0b11111, 0b11111, 0b11111, 0b11111, 0b11111, 0b00000, 0b00000),
+    3: (0b10000,) * 8,
+    4: (0b11000,) * 8,
+    5: (0b11100,) * 8,
+    6: (0b11110,) * 8,
+    7: (0b11111,) * 8,
 }
 
 _STATE_GLYPH = {'play': PLAY, 'pause': PAUSE}
@@ -136,3 +143,18 @@ def render(status: Optional[dict], cols: int, rows: int, step: int, idle_text: s
         else:
             shown.append(scroll(line, cols, step))
     return shown
+
+
+def bar(percent: float, width: int) -> str:
+    """Return a bar of ``width`` characters, filled to ``percent`` in steps of one pixel column."""
+    per_char = len(BAR)
+    filled = round(max(0, min(100, percent)) * width * per_char / 100)
+    full, rest = divmod(filled, per_char)
+    return (BAR[-1] * full + (BAR[rest - 1] if rest else '')).ljust(width)
+
+
+def overlay_volume(lines: List[str], cols: int, volume: int, mute: bool = False) -> List[str]:
+    """Return ``lines`` with the last two replaced by the volume and its bar. One row shows only the volume."""
+    label = 'Muted' if mute else 'Volume'
+    shown = [label + f'{volume}%'.rjust(cols - len(label)), bar(0 if mute else volume, cols)]
+    return (lines[:-2] + shown)[:len(lines)]

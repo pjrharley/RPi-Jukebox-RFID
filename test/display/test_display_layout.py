@@ -65,3 +65,22 @@ def test_four_rows_add_album_and_time():
 def test_play_time_with_missing_values():
     assert layout.play_time({'elapsed': '5'}) == '0:05'
     assert layout.play_time({'elapsed': 'x', 'duration': '10'}) == ''
+
+
+def test_bar_fills_by_pixel_columns():
+    full = layout.BAR[-1]
+    assert layout.bar(0, 4) == '    '
+    assert layout.bar(100, 4) == full * 4
+    assert layout.bar(50, 4) == full * 2 + '  '
+    assert layout.bar(55, 4) == full * 2 + layout.BAR[0] + ' '
+    assert layout.bar(150, 4) == full * 4
+
+
+def test_volume_replaces_the_last_two_rows():
+    assert layout.overlay_volume(['a' * 16, 'b' * 16], 16, 65) == ['Volume       65%', layout.bar(65, 16)]
+    assert layout.overlay_volume(['a', 'b', 'c', 'd'], 16, 100)[:3] == ['a', 'b', 'Volume      100%']
+    assert layout.overlay_volume(['a'], 16, 5) == ['Volume        5%']
+
+
+def test_muted_shows_an_empty_bar():
+    assert layout.overlay_volume(['', ''], 16, 65, mute=True) == ['Muted        65%', ' ' * 16]

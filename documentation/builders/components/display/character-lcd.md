@@ -57,6 +57,8 @@ If the display lights up but shows nothing, turn the contrast potentiometer on t
      idle_text: Phoniebox
      # Seconds per scroll step of long text
      scroll_interval: 0.4
+     # Seconds a changed volume is shown (0: never)
+     volume_seconds: 2
      # Shown for goodbye_seconds when the Pi powers off or reboots
      shutdown_text: Shutting down...
      reboot_text: Restarting...
@@ -67,6 +69,12 @@ When the Pi powers off or reboots, however it was started (a shutdown card, the 
 `sudo shutdown`), the display shows *Shutting down...* or *Restarting...* for two seconds. It then
 clears the display and switches its backlight off, as it stays powered while the Pi is halted. When
 only the Jukebox restarts, it clears the display right away.
+
+## Volume
+
+When the volume changes, by a knob, a card or the Web App, the last two rows show it with a bar for
+two seconds, and the backlight comes on. Set `volume_seconds` to change how long, or to `0` to
+switch this off.
 
 ## Characters
 

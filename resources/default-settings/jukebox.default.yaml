@@ -177,6 +177,8 @@ display:
   backlight_timeout: 60
   idle_text: Phoniebox
   scroll_interval: 0.4
+  # Seconds a changed volume is shown with a bar (0: never)
+  volume_seconds: 2
   # Shown for goodbye_seconds when the Pi powers off or reboots
   shutdown_text: Shutting down...
   reboot_text: Restarting...

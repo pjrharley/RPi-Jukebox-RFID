@@ -28,7 +28,7 @@ def test_only_changed_lines_are_written(lcd):
     fake, char_lcd = lcd
     screen = hd44780_i2c.Hd44780I2c(bus=1, address=0x27, cols=4, rows=2)
     assert char_lcd.call_args.kwargs['address'] == 0x27
-    assert fake.create_char.call_count == 3
+    assert fake.create_char.call_count == 8
 
     screen.show(['abcd', 'efgh'])
     screen.show(['abcd', 'ijkl'])

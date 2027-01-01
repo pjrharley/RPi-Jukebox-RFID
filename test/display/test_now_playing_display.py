@@ -81,6 +81,47 @@ def test_a_new_track_scrolls_from_its_start():
     assert screen.lines[0][1:] == 'Another'
 
 
+def test_a_changed_volume_is_shown_for_a_while_and_lights_up():
+    display, screen, clock = make_display(timeout=60)
+    display.update({'state': 'pause', 'title': 'Song', 'songid': '1'})
+    display.update_volume({'volume': 50, 'mute': False})
+    clock.now += 100
+    display.tick()
+    assert 'Song' in screen.lines[0]
+    assert screen.lit is False
+
+    display.update_volume({'volume': 55, 'mute': False})
+    display.tick()
+    assert '55%' in screen.lines[0]
+    assert screen.lit is True
+
+    clock.now += 2
+    display.tick()
+    assert 'Song' in screen.lines[0]
+    assert screen.lit is False
+
+
+def test_the_same_volume_again_is_not_shown():
+    display, screen, _ = make_display()
+    display.update({'state': 'play', 'title': 'Song', 'songid': '1'})
+    display.update_volume({'volume': 50, 'mute': False})
+    display.update_volume({'volume': 50, 'mute': False})
+    display.tick()
+    assert 'Song' in screen.lines[0]
+
+
+def test_queued_volume_changes_are_drawn_once_without_scrolling():
+    display, screen, _ = make_display()
+    display.update_volume({'volume': 50, 'mute': False})
+    queue = [('volume.level', {'volume': v, 'mute': False}) for v in (55, 60, 65)]
+    display.receive = lambda timeout: queue.pop(0) if queue else None
+    with patch.object(screen, 'show', wraps=screen.show) as show:
+        display._take_messages(0.4)
+    assert show.call_count == 1
+    assert '65%' in screen.lines[0]
+    assert display._step == 0
+
+
 class ClosingScreen(FakeScreen):
     def __init__(self):
         super().__init__()

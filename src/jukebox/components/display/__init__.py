@@ -9,6 +9,7 @@ while without playback and comes back on when playback starts.
 
 - Title with a play/pause symbol and the artist (2 rows), plus album and play time (4 rows)
 - Text folded to plain ASCII, which character LCDs can show
+- Volume with a bar for ``volume_seconds`` when it changes
 - Backlight off after ``backlight_timeout`` seconds without playback
 - "Shutting down..." or "Restarting..." for ``goodbye_seconds`` when the Pi powers off or reboots,
   then the display is cleared and its backlight switched off
@@ -35,7 +36,7 @@ import logging
 import subprocess
 import threading
 import time
-from typing import Callable, Optional
+from typing import Callable, Optional, Tuple
 
 import zmq
 
@@ -48,29 +49,37 @@ from . import layout
 logger = logging.getLogger('jb.display')
 cfg = jukebox.cfghandler.get_handler('jukebox')
 
+#: Published topics the display shows
+TOPICS = ('playerstatus', 'volume.level')
+
 display: Optional['NowPlayingDisplay'] = None
 
 
 class NowPlayingDisplay(threading.Thread):
-    """Update a display from ``playerstatus`` and scroll long lines.
+    """Update a display from ``playerstatus`` and ``volume.level``, and scroll long lines.
 
     :param screen: Object with ``show(lines)``, ``backlight(on)`` and ``close()``, and ``cols``/``rows``
-    :param receive: Returns the next ``playerstatus`` payload, or None after ``timeout`` seconds
+    :param receive: Returns the next ``(topic, payload)``, or None after ``timeout`` seconds
+    :param volume_seconds: How long a changed volume is shown; 0 never shows it
     """
 
-    def __init__(self, screen, receive: Callable[[float], Optional[dict]], scroll_interval: float = 0.4,
-                 backlight_timeout: float = 60, idle_text: str = '', clock: Callable[[], float] = time.monotonic):
+    def __init__(self, screen, receive: Callable[[float], Optional[Tuple[str, dict]]], scroll_interval: float = 0.4,
+                 backlight_timeout: float = 60, idle_text: str = '', volume_seconds: float = 2,
+                 clock: Callable[[], float] = time.monotonic):
         super().__init__(name='Display', daemon=True)
         self.screen = screen
         self.receive = receive
         self.scroll_interval = scroll_interval
         self.backlight_timeout = backlight_timeout
         self.idle_text = idle_text
+        self.volume_seconds = volume_seconds
         self.clock = clock
         self.status: dict = {}
         self._step = 0
         self._last_playing = clock()
         self._track = None
+        self._volume: Optional[Tuple[int, bool]] = None
+        self._volume_until: Optional[float] = None
         self._stop = threading.Event()
 
     def update(self, status: dict):
@@ -81,24 +90,56 @@ class NowPlayingDisplay(threading.Thread):
             self._step = 0
         self.status = status
 
+    def update_volume(self, level: dict):
+        """Take a new ``volume.level``. Only a change is shown: the same level is also published at other times."""
+        volume = (int(level.get('volume', 0)), bool(level.get('mute')))
+        if self._volume is not None and volume != self._volume and self.volume_seconds > 0:
+            self._volume_until = self.clock() + self.volume_seconds
+        self._volume = volume
+
+    def _volume_shown(self, now: float) -> bool:
+        return self._volume_until is not None and now < self._volume_until
+
     def tick(self):
-        """Draw the current status and switch the backlight."""
+        """Draw the current status and scroll one step."""
+        self.draw()
+        self._step += 1
+
+    def draw(self):
+        """Draw the current status, or the volume if it just changed, and switch the backlight."""
         now = self.clock()
+        volume_shown = self._volume_shown(now)
         if self.status.get('state') == 'play':
             self._last_playing = now
         lit = self.backlight_timeout <= 0 or now - self._last_playing < self.backlight_timeout
-        self.screen.backlight(lit)
-        self.screen.show(layout.render(self.status, self.screen.cols, self.screen.rows, self._step, self.idle_text))
-        self._step += 1
+        self.screen.backlight(lit or volume_shown)
+        lines = layout.render(self.status, self.screen.cols, self.screen.rows, self._step, self.idle_text)
+        if volume_shown:
+            lines = layout.overlay_volume(lines, self.screen.cols, *self._volume)
+        self.screen.show(lines)
+
+    def _take_messages(self, timeout: float):
+        """Wait for a message and take all that are queued, so a quickly turned knob does not lag behind."""
+        message = self.receive(timeout)
+        volume_changed = False
+        while message is not None:
+            topic, payload = message
+            if topic == 'volume.level':
+                before = self._volume
+                self.update_volume(payload)
+                volume_changed = volume_changed or self._volume != before
+            else:
+                self.update(payload)
+            message = self.receive(0)
+        if volume_changed:
+            self.draw()
 
     def run(self):
         logger.debug('Display thread started')
         next_tick = self.clock()
         while not self._stop.is_set():
             try:
-                status = self.receive(max(0.0, next_tick - self.clock()))
-                if status is not None:
-                    self.update(status)
+                self._take_messages(max(0.0, next_tick - self.clock()))
                 if self.clock() >= next_tick:
                     self.tick()
                     next_tick = self.clock() + self.scroll_interval
@@ -136,14 +177,14 @@ def say_goodbye(screen, stopping: Optional[str], texts: dict, seconds: float, sl
 
 
 def _make_receiver():
-    """Return a function receiving ``playerstatus`` payloads from the publisher, with a timeout."""
-    sub = jukebox.publishing.subscriber.Subscriber('inproc://PublisherToProxy', ['playerstatus'])
+    """Return a function receiving ``(topic, payload)`` from the publisher, with a timeout."""
+    sub = jukebox.publishing.subscriber.Subscriber('inproc://PublisherToProxy', list(TOPICS))
 
-    def receive(timeout: float) -> Optional[dict]:
+    def receive(timeout: float) -> Optional[Tuple[str, dict]]:
         if not sub.socket.poll(int(timeout * 1000), zmq.POLLIN):
             return None
         topic, payload = sub.receive()
-        return payload if topic == 'playerstatus' and isinstance(payload, dict) else None
+        return (topic, payload) if topic in TOPICS and isinstance(payload, dict) else None
     return receive
 
 
@@ -169,7 +210,8 @@ def initialize():
         screen, _make_receiver(),
         scroll_interval=float(cfg.setndefault('display', 'scroll_interval', value=0.4)),
         backlight_timeout=float(cfg.setndefault('display', 'backlight_timeout', value=60)),
-        idle_text=str(cfg.setndefault('display', 'idle_text', value='Phoniebox')))
+        idle_text=str(cfg.setndefault('display', 'idle_text', value='Phoniebox')),
+        volume_seconds=float(cfg.setndefault('display', 'volume_seconds', value=2)))
     # Show what is playing right away, rather than at the next status change
     status = plugs.call_ignore_errors('player', 'ctrl', 'playerstatus')
     if isinstance(status, dict):
