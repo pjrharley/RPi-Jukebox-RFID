@@ -6,6 +6,7 @@ import pytest
 
 import jukebox.publishing as publishing
 
+import components.player.backends.mpd as mpd_module
 from components.player.backends.mpd import PlayerMPD
 
 
@@ -132,3 +133,38 @@ def test_no_second_swipe_when_stopped_or_without_an_action(state, action):
     player.play_single('Songs/song.mp3')
 
     assert player.is_second_swipe_of('Songs/song.mp3') is False
+
+
+@pytest.mark.parametrize('command', ['next', 'prev'])
+def test_skipping_with_an_empty_queue_does_nothing(command):
+    backend = mpd_backend()
+    backend.mpd_lock = nullcontext()
+    backend.mpd_client = Mock()
+    backend.mpd_status = {'state': 'stop', 'playlistlength': '0'}
+    backend.stopped_next_action = backend._next_in_stopped_state
+    backend.stopped_prev_action = backend._prev_in_stopped_state
+
+    getattr(backend, command)()
+
+    assert backend.mpd_client.mock_calls == []
+
+
+@pytest.mark.parametrize('last_played_folder', ['', 'Stories'])
+def test_start_clears_the_queue_mpd_restored(monkeypatch, last_played_folder):
+    client = MagicMock()
+    status = MagicMock()
+    status.__getitem__.side_effect = {
+        'player_status': {'last_played_folder': last_played_folder},
+        'audio_folder_status': {'Stories': {}},
+    }.__getitem__
+    monkeypatch.setattr(mpd_module, 'nv_manager', lambda: Mock(load=Mock(return_value=status)))
+    monkeypatch.setattr(mpd_module, 'cfg', MagicMock())
+    monkeypatch.setattr(mpd_module.utils, 'get_config_action', Mock())
+    monkeypatch.setattr(mpd_module.mpd, 'MPDClient', lambda: client)
+    monkeypatch.setattr(mpd_module, 'CoverartCacheManager', Mock())
+    monkeypatch.setattr(mpd_module.multitimer, 'GenericEndlessTimerClass', Mock())
+    monkeypatch.setattr(PlayerMPD, 'decode_2nd_swipe_option', Mock())
+
+    PlayerMPD()
+
+    client.clear.assert_called_once_with()

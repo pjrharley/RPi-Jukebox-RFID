@@ -205,12 +205,11 @@ class PlayerMPD:
             if last_played_folder:
                 # current_folder_status is a dict, but last_played_folder a str
                 self.current_folder_status = self.music_player_status['audio_folder_status'][last_played_folder]
-                # Restore the playlist status in mpd
-                # But what about playback position?
-                self.mpd_client.clear()
-                #  This could fail and cause load fail of entire package:
-                # self.mpd_client.add(last_played_folder)
                 logger.info(f"Last Played Folder: {last_played_folder}")
+
+        # MPD restores its queue when it starts. Nothing was played yet since the Jukebox started, and the
+        # last content may have come from another backend: do not show or start what MPD played long ago.
+        self.mpd_client.clear()
 
         # Clear last folder played, as we actually did not play any folder yet
         # Needed for second swipe detection
@@ -358,9 +357,14 @@ class PlayerMPD:
         with self.mpd_lock:
             self.mpd_client.pause(state)
 
+    def _queue_is_empty(self) -> bool:
+        return int(self.mpd_status.get('playlistlength', 0)) == 0
+
     @plugs.tag
     def prev(self):
         logger.debug("Prev")
+        if self._queue_is_empty():
+            return
         if self.mpd_status['state'] == 'stop':
             logger.debug('Player is stopped, calling stopped_prev_action')
             return self.stopped_prev_action()
@@ -380,6 +384,8 @@ class PlayerMPD:
     def next(self):
         """Play next track in current playlist"""
         logger.debug("Next")
+        if self._queue_is_empty():
+            return
         if self.mpd_status['state'] == 'stop':
             logger.debug('Player is stopped, calling stopped_next_action')
             return self.stopped_next_action()
