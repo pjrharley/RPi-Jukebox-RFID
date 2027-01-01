@@ -237,7 +237,7 @@ position is interpolated as `position_ms + (now - timestamp_ms) * speed`. Replie
 
 | Engine call | Soloist command |
 | --- | --- |
-| `load(uri, shuffle)` | `set_shuffle`, then `play` with `uri` (activates Soloist); `set_shuffle` again if the mode did not stick |
+| `load(uri, shuffle)` | `set_shuffle`, then `play` with `uri` (activates Soloist); once loaded, the mode is corrected (see below) |
 | `resume`, `pause` | `play` without `uri`, `pause` |
 | `toggle` | `pause` or `play`, from the cached state |
 | `stop` | `pause`, only if Soloist is active and playing |
@@ -258,12 +258,18 @@ Behaviour verified against Soloist 1.4.0.23 that the engine relies on:
   until the new item is loaded, about a second later. Loading therefore waits for `track_changed`
   or a change to `buffering` (`SoloistClient.loads`), then `playing` with `seek` in
   `available_actions`. Resuming seeks only if Spotify's own resume point is more than 3 s off.
-* `play` has no shuffle or start-track option. Shuffle set before `play` applies to the new
-  context, which then starts on a shuffled track; set only after `play`, it is sometimes lost and
-  the context always starts on its first track. `load` sets it before `play` (Soloist may refuse
-  while inactive) and checks it once the content has loaded. Playing the same context again with
-  shuffle already on repeats Spotify's shuffled order. If
-  Spotify continues a show at another episode than the saved one, that episode is played on its
+* `play` has no shuffle or start-track option. Soloist loads content with the shuffle mode the
+  *previous* content was loaded with, even if `set_shuffle` was sent seconds before `play`. Once
+  the content has loaded, `load` compares the mode: to play in order it turns shuffle off and
+  plays the content again, to shuffle it turns shuffle on and skips to the next item, because the
+  current item stays first. Whether the mode is wrong cannot be predicted, so `load` mutes
+  Soloist's own stream and unmutes it on `buffering`, which names the item and the mode about 0.2 s
+  before it is heard, or once the right item is buffering.
+* Loading the same context again with shuffle already on repeats its shuffled order, so `load`
+  turns shuffle off and on and skips to the next item.
+* Liked Songs are reported as a `spotify:playlist:` context, not as the `collection` URI they were
+  played with. The backend remembers that context to recognize a second swipe.
+* If Spotify continues a show at another episode than the saved one, that episode is played on its
   own.
 * Soloist's volume is its own stream volume and resets to 100 when it becomes active; the
   service starts it at 100 and the Jukebox volume control sets the loudness.

@@ -29,6 +29,8 @@ STATES = {'playing': 'play', 'buffering': 'play', 'paused': 'pause'}
 COVER_PREFERENCE = ('large', 'xlarge', 'default', 'small')
 #: Seconds to wait for new content to load before seeking into it
 LOAD_TIMEOUT = 10.0
+#: Time Soloist gets to report a changed shuffle mode, in seconds
+SHUFFLE_TIMEOUT = 3.0
 #: Saved and server-side resume positions closer than this are not worth a seek
 SEEK_TOLERANCE_MS = 3000
 
@@ -100,6 +102,8 @@ class SoloistEngine(SpotifyEngine):
 
     def __init__(self, client: SoloistClient):
         self.client = client
+        #: Volume to restore while Soloist is muted to load content, else None
+        self._muted_volume = None
 
     def player_type(self) -> str:
         return 'soloist'
@@ -135,20 +139,33 @@ class SoloistEngine(SpotifyEngine):
     # -- content ------------------------------------------------------------
     def load(self, uri: str, position_ms: Optional[int] = None, skip_to_uri: Optional[str] = None,
              shuffle: Optional[bool] = None) -> None:
+        if shuffle is not None:
+            # The content may start with the wrong item, see _apply_shuffle
+            self._mute()
+        try:
+            self._load(uri, position_ms, skip_to_uri, shuffle)
+        finally:
+            self._unmute()
+
+    def _load(self, uri: str, position_ms: Optional[int], skip_to_uri: Optional[str], shuffle: Optional[bool]) -> None:
         mark = self._load_mark()
+        previous_context = self._context_uri()
         if shuffle is not None:
             self._set_shuffle_before_play(bool(shuffle))
         self.client.command('play', uri=uri)
         if shuffle is None and position_ms is None and skip_to_uri is None:
             return
+        if position_ms is None and skip_to_uri is None and self._wait_until_buffering(mark) \
+                and not self._needs_shuffle_correction(shuffle, previous_context == self._context_uri()):
+            # The item is known before it is heard: do not cut off its start
+            self._unmute()
         if not self._wait_until_loaded(mark):
             raw = self.client.snapshot()
             logger.warning(f"'{uri}' did not finish loading, resuming without seek "
                            f"(status {raw.get('status')}, actions {sorted(raw.get('available_actions') or {})})")
             return
-        if shuffle is not None and self._shuffle_mode() is not bool(shuffle):
-            # A shuffle mode set while the previous content was loaded does not always stick
-            self.client.command('set_shuffle', enabled=bool(shuffle))
+        if shuffle is not None:
+            self._apply_shuffle(uri, bool(shuffle), same_context=previous_context == self._context_uri())
         if position_ms is None and skip_to_uri is None:
             return
         current = self._current_item()
@@ -170,6 +187,66 @@ class SoloistEngine(SpotifyEngine):
             self.client.command('set_shuffle', enabled=enabled)
         except SoloistError as e:
             logger.debug(f"Shuffle not set before play: {e}")
+
+    def _apply_shuffle(self, uri: str, enabled: bool, same_context: bool) -> None:
+        """Make the content just loaded play shuffled from a random item, or in order from the first.
+
+        Soloist loads content with the shuffle mode the previous content was loaded with, however
+        long before ``play`` the mode was changed. Spotify also keeps the shuffled order of a
+        context that is loaded again, until shuffle is turned on anew.
+        """
+        if not self._needs_shuffle_correction(enabled, same_context):
+            return
+        self._mute()
+        if self._shuffle_mode() is enabled:
+            self._change_shuffle(False)
+        self._change_shuffle(enabled)
+        mark = self._load_mark()
+        if enabled:
+            # The current item stays first in the new order, so go on to a random one
+            first = (self.client.snapshot().get('item') or {}).get('uri')
+            self.client.command('skip_next')
+            if self._wait_until_buffering(mark, other_than=first):
+                self._unmute()
+                self._wait_until_loaded(mark)
+                return
+            # e.g. nothing to skip to
+            mark = self._load_mark()
+        self.client.command('play', uri=uri)
+        if self._wait_until_buffering(mark):
+            self._unmute()
+        self._wait_until_loaded(mark)
+
+    def _needs_shuffle_correction(self, enabled: bool, same_context: bool) -> bool:
+        return self._shuffle_mode() is not enabled or (enabled and same_context)
+
+    def _mute(self) -> None:
+        """Mute Soloist's own stream until :meth:`_unmute`; the Jukebox volume stays as it is."""
+        if self._muted_volume is not None:
+            return
+        # 0 would be left over from a load that could not unmute
+        volume = self.get_volume() or 100
+        try:
+            self.client.command('set_volume', volume=0)
+            self._muted_volume = volume
+        except SoloistError as e:
+            logger.debug(f"Not muted while loading: {e}")
+
+    def _unmute(self) -> None:
+        if self._muted_volume is None:
+            return
+        volume, self._muted_volume = self._muted_volume, None
+        try:
+            self.client.command('set_volume', volume=volume)
+        except SoloistError as e:
+            logger.warning(f"Could not restore the Soloist volume: {e}")
+
+    def _change_shuffle(self, enabled: bool) -> None:
+        self.client.command('set_shuffle', enabled=enabled)
+        self.client.wait_for(lambda state: (state.get('options') or {}).get('shuffle') is enabled, SHUFFLE_TIMEOUT)
+
+    def _context_uri(self) -> Optional[str]:
+        return (self.client.snapshot().get('context') or {}).get('uri')
 
     def _shuffle_mode(self) -> Optional[bool]:
         options = self.client.snapshot().get('options') or {}
@@ -193,6 +270,19 @@ class SoloistEngine(SpotifyEngine):
             started = self.client.track_changes > track_changes or self.client.loads > loads
             return started and state.get('status') == 'playing' and 'seek' in (state.get('available_actions') or {})
         return self.client.wait_for(loaded, LOAD_TIMEOUT)
+
+    def _wait_until_buffering(self, mark: Tuple[int, int], other_than: Optional[str] = None) -> bool:
+        """Wait for the load after ``mark`` to start: its item and shuffle mode are known, but not heard yet.
+
+        :param other_than: URI of the item before, if the load must be of another one. Late events
+            of the previous load are ignored then.
+        """
+        loads = mark[1]
+
+        def buffering(state):
+            return self.client.loads > loads and (
+                other_than is None or (state.get('item') or {}).get('uri') != other_than)
+        return self.client.wait_for(buffering, LOAD_TIMEOUT)
 
     def _seek_when_allowed(self, position_ms: int, attempts: int = 5):
         for attempt in range(attempts):

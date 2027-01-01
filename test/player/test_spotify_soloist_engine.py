@@ -183,6 +183,11 @@ def sets_shuffle(client, fields):
     client.state.setdefault('options', {})['shuffle'] = fields['enabled']
 
 
+def playback_commands(engine):
+    """The commands sent, without muting."""
+    return [command for command in engine.client.commands if command[0] != 'set_volume']
+
+
 def test_load_sets_shuffle_before_play():
     engine = make_engine()
     engine.client.effects['play'] = buffers_then_plays(TRACK)
@@ -191,20 +196,94 @@ def test_load_sets_shuffle_before_play():
     engine.load('spotify:album:A', shuffle=False)
 
     # Set before play, so a shuffled context starts on a random track
-    assert engine.client.commands == [('set_shuffle', {'enabled': False}), ('play', {'uri': 'spotify:album:A'})]
+    assert playback_commands(engine) == [('set_shuffle', {'enabled': False}), ('play', {'uri': 'spotify:album:A'})]
 
 
-def test_load_sets_shuffle_again_if_it_did_not_stick():
+def loads_context(uri, shuffle=None):
+    """Effect of a ``play`` that loads a context, with the shuffle mode Soloist starts it in."""
+    def effect(client, fields):
+        buffers_then_plays(TRACK)(client, fields)
+        client.state['context'] = {'uri': uri}
+        if shuffle is not None:
+            client.state['options']['shuffle'] = shuffle
+            client.effects['play'] = loads_context(uri)
+    return effect
+
+
+def skips(client, fields):
+    client.loads += 1
+    client.state['item'] = {**TRACK, 'uri': 'spotify:track:NEXT'}
+
+
+def test_album_loaded_shuffled_starts_again_in_order():
     engine = make_engine()
-    engine.client.effects['play'] = buffers_then_plays(TRACK)
+    engine.client.effects['set_shuffle'] = sets_shuffle
+    # Soloist starts content with the mode of the previous content
+    engine.client.effects['play'] = loads_context('spotify:album:A', shuffle=True)
 
     engine.load('spotify:album:A', shuffle=False)
 
-    assert engine.client.commands == [
+    assert playback_commands(engine) == [
         ('set_shuffle', {'enabled': False}),
         ('play', {'uri': 'spotify:album:A'}),
         ('set_shuffle', {'enabled': False}),
+        ('play', {'uri': 'spotify:album:A'}),
     ]
+
+
+def test_playlist_loaded_in_order_is_shuffled_and_skips_the_first_song():
+    engine = make_engine()
+    engine.client.effects['set_shuffle'] = sets_shuffle
+    engine.client.effects['play'] = loads_context('spotify:playlist:P', shuffle=False)
+    engine.client.effects['skip_next'] = skips
+
+    engine.load('spotify:playlist:P', shuffle=True)
+
+    assert playback_commands(engine) == [
+        ('set_shuffle', {'enabled': True}),
+        ('play', {'uri': 'spotify:playlist:P'}),
+        ('set_shuffle', {'enabled': True}),
+        ('skip_next', {}),
+    ]
+
+
+def test_other_playlist_loaded_shuffled_is_left_alone():
+    engine = make_engine()
+    engine.client.effects['set_shuffle'] = sets_shuffle
+    engine.client.effects['play'] = loads_context('spotify:playlist:P', shuffle=True)
+
+    engine.load('spotify:playlist:P', shuffle=True)
+
+    assert [name for name, _ in playback_commands(engine)] == ['set_shuffle', 'play']
+
+
+def test_same_playlist_again_gets_a_new_order():
+    engine = make_engine()
+    context = ACTIVE['context']['uri']
+    engine.client.effects['set_shuffle'] = sets_shuffle
+    engine.client.effects['play'] = loads_context(context, shuffle=True)
+    engine.client.effects['skip_next'] = skips
+
+    engine.load(context, shuffle=True)
+
+    assert playback_commands(engine) == [
+        ('set_shuffle', {'enabled': True}),
+        ('play', {'uri': context}),
+        ('set_shuffle', {'enabled': False}),
+        ('set_shuffle', {'enabled': True}),
+        ('skip_next', {}),
+    ]
+
+
+def test_playlist_without_a_next_song_plays_again():
+    engine = make_engine()
+    engine.client.effects['set_shuffle'] = sets_shuffle
+    engine.client.effects['play'] = loads_context('spotify:playlist:P', shuffle=False)
+
+    engine.load('spotify:playlist:P', shuffle=True)
+
+    assert [name for name, _ in playback_commands(engine)] == [
+        'set_shuffle', 'play', 'set_shuffle', 'skip_next', 'play']
 
 
 def test_load_plays_even_if_shuffle_is_refused_before_play():
@@ -215,13 +294,62 @@ def test_load_plays_even_if_shuffle_is_refused_before_play():
             raise SoloistError('not active')
         sets_shuffle(client, fields)
     engine.client.effects['set_shuffle'] = refuse
-    engine.client.effects['play'] = buffers_then_plays(TRACK)
+    engine.client.effects['play'] = loads_context('spotify:playlist:P')
+    engine.client.effects['skip_next'] = skips
     engine.client.state['options']['shuffle'] = False
 
     engine.load('spotify:playlist:P', shuffle=True)
 
-    assert [name for name, _ in engine.client.commands] == ['set_shuffle', 'play', 'set_shuffle']
+    assert [name for name, _ in playback_commands(engine)] == ['set_shuffle', 'play', 'set_shuffle', 'skip_next']
     assert engine.client.state['options']['shuffle'] is True
+
+
+def test_content_that_starts_right_is_unmuted_before_it_is_heard():
+    engine = make_engine()
+    engine.client.effects['set_shuffle'] = sets_shuffle
+    engine.client.effects['play'] = loads_context('spotify:album:A', shuffle=False)
+    engine.client.state['volume'] = 80
+
+    engine.load('spotify:album:A', shuffle=False)
+
+    assert engine.client.commands == [
+        ('set_volume', {'volume': 0}),
+        ('set_shuffle', {'enabled': False}),
+        ('play', {'uri': 'spotify:album:A'}),
+        ('set_volume', {'volume': 80}),
+    ]
+
+
+def test_wrong_item_stays_muted_until_it_is_replaced():
+    engine = make_engine()
+    engine.client.effects['set_shuffle'] = sets_shuffle
+    engine.client.effects['play'] = loads_context('spotify:playlist:P', shuffle=False)
+    engine.client.effects['skip_next'] = skips
+
+    engine.load('spotify:playlist:P', shuffle=True)
+
+    names = [name for name, _ in engine.client.commands]
+    assert names == ['set_volume', 'set_shuffle', 'play', 'set_shuffle', 'skip_next', 'set_volume']
+    assert engine.client.commands[-1] == ('set_volume', {'volume': 100})
+
+
+def test_volume_is_restored_when_loading_fails():
+    engine = make_engine()
+
+    def fail(client, fields):
+        raise SoloistError('no such content')
+    engine.client.effects['play'] = fail
+
+    with pytest.raises(SoloistError):
+        engine.load('spotify:album:A', shuffle=False)
+
+    assert engine.client.commands[-1] == ('set_volume', {'volume': 100})
+
+
+def test_load_without_a_shuffle_mode_is_not_muted():
+    engine = make_engine()
+    engine.load('spotify:track:T')
+    assert engine.client.commands == [('play', {'uri': 'spotify:track:T'})]
 
 
 def test_resume_waits_for_a_load_without_track_changed():
