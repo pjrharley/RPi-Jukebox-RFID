@@ -6,6 +6,7 @@ import pytest
 import jukebox.publishing as publishing
 
 from components.player.backends.spotify import DEFAULT_SHUFFLE, SpotifyBackend
+from components.player.backends.spotify.engine import EngineState
 from components.player.backends.spotify.go_librespot_engine import GoLibrespotEngine
 from components.player.backends.spotify.resume import ResumeStore
 from components.player.content_settings import ContentSettingsStore
@@ -240,6 +241,19 @@ def test_second_swipe_of_a_single_track_checks_the_track():
     engine.status.return_value = EngineState(state='pause', context_uri=ALBUM, track=TrackInfo(uri=TRACK))
 
     assert backend.is_second_swipe_of(TRACK) is True
+
+
+def test_second_swipe_of_liked_songs_reported_as_a_playlist():
+    engine = Mock()
+    engine.status.return_value = EngineState(state='pause', context_uri='spotify:playlist:LIKED')
+    backend = SpotifyBackend(engine, content_settings=ContentSettingsStore(), second_swipe_action='toggle')
+    backend.play_album('Me', 'Liked Songs', content_uri=LIKED)
+
+    assert backend.is_second_swipe_of(LIKED) is True
+
+    # Something else was started from the Spotify app
+    engine.status.return_value = EngineState(state='play', context_uri=PLAYLIST)
+    assert backend.is_second_swipe_of(LIKED) is False
 
 
 def test_second_swipe_runs_the_configured_action():

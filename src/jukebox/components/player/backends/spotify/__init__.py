@@ -147,6 +147,8 @@ class SpotifyBackend:
         #: The plugin sets this to publish the account status.
         self.on_session_change = None
         self.last_played_uri = None
+        #: Context the engine reports for the Liked Songs played last (a playlist, not the collection URI)
+        self._collection_context = None
         self.connected = False
         #: Engine connection and pairing, see :meth:`session`
         self._session = self._read_session()
@@ -461,9 +463,17 @@ class SpotifyBackend:
             logger.info(f"Play Spotify content: '{normalized}'"
                         + ('' if shuffle is None else f" (shuffle {'on' if shuffle else 'off'})"))
             self.engine.load(normalized, shuffle=shuffle)
+        self._collection_context = self._loaded_context() if uri_utils.parse_uri(normalized)[0] == 'collection' else None
         self.last_played_uri = normalized
         self._resume_uri = normalized if resumable else None
         self._load_generation += 1
+
+    def _loaded_context(self) -> Optional[str]:
+        try:
+            state = self.engine.status()
+        except SpotifyEngineError:
+            return None
+        return state.context_uri if state is not None else None
 
     def _resume(self, uri: str, entry: dict, shuffle: Optional[bool] = None):
         """Continue a podcast, audiobook or episode at its saved position."""
@@ -492,6 +502,8 @@ class SpotifyBackend:
             return False
         if uri != self.last_played_uri or state is None or state.state not in ('play', 'pause'):
             return False
+        if self._collection_context is not None and state.context_uri == self._collection_context:
+            return True
         loaded = [state.context_uri, state.track.uri if state.track else None]
         return any(_same_uri(uri, candidate) for candidate in loaded)
 
